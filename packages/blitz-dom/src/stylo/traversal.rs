@@ -6,6 +6,7 @@ use std::sync::Mutex;
 use crate::StyleThreading;
 use crate::node::Node;
 use style::global_style_data::STYLE_THREAD_POOL;
+use style::invalidation::element::restyle_hints::RestyleHint;
 use style::properties::ComputedValues;
 use style::selector_parser::RestyleDamage;
 use style::{
@@ -38,12 +39,53 @@ impl crate::document::BaseDocument {
     pub fn resolve_stylist(&mut self, now: f64) {
         style::thread_state::enter(ThreadState::LAYOUT);
 
+        self.flush_stylist();
+
+        let mut animation_driver = AnimationDriver::new(now, self.frame_time);
+        animation_driver.advance(&self.animations, &mut self.nodes);
+
+        self.traverse_styles(now);
+
+        let (events, changed) = animation_driver.finish(self);
+        for event in events {
+            self.queue_event(event);
+        }
+
+        // A restyle that cancels an animation or transition (for example by
+        // removing `animation-name`) cascades the animated value it had at that
+        // moment, because rule matching runs before Stylo marks it cancelled.
+        // Once the cancelled entry is gone nothing would restyle the element
+        // again, leaving that stale value in place. Restyle those elements now.
+        if !changed.is_empty() {
+            for node_id in changed {
+                if let Some(node) = self.nodes.get_mut(node_id) {
+                    node.set_restyle_hint(RestyleHint::RESTYLE_SELF);
+                }
+            }
+            self.traverse_styles(now);
+        }
+
+        let sets = self.animations.sets.read();
+        self.has_active_animations = sets.values().any(|state| state.needs_animation_ticks());
+        drop(sets);
+
+        // Garbage collect the rule tree if Stylo's free-count heuristic says it is worthwhile.
+        //
+        // SAFETY: `maybe_gc` must be called on the rule tree's root and only while no other
+        // thread is accessing the tree. `root()` returns the root node, the rule tree is owned
+        // by this document's `Stylist` (we hold `&mut self`), and `traverse_dom` has returned,
+        // so no style traversal threads still hold references into it.
+        unsafe { self.stylist.rule_tree().root().maybe_gc() };
+
+        style::thread_state::exit(ThreadState::LAYOUT);
+    }
+
+    /// Flush stylesheet changes into the stylist.
+    fn flush_stylist(&mut self) {
         let guard = &self.guard;
-        let author = guard.read();
-        let ua_or_user = guard.read();
         let guards = StylesheetGuards {
-            author: &author,
-            ua_or_user: &ua_or_user,
+            author: &guard.read(),
+            ua_or_user: &guard.read(),
         };
 
         let root = BlitzNode(self.nodes[self.root_node_id].first_element_child().unwrap());
@@ -51,9 +93,15 @@ impl crate::document::BaseDocument {
         self.stylist
             .flush(&guards)
             .process_style(root, Some(&self.snapshots));
+    }
 
-        let mut animation_driver = AnimationDriver::new(now, self.frame_time);
-        animation_driver.advance(&self.animations, &mut self.nodes);
+    /// Run the Stylo traversal over every element with a pending restyle.
+    fn traverse_styles(&mut self, now: f64) {
+        let guard = &self.guard;
+        let guards = StylesheetGuards {
+            author: &guard.read(),
+            ua_or_user: &guard.read(),
+        };
 
         // Build the style context used by the style traversal
         let context = SharedStyleContext {
@@ -106,25 +154,6 @@ impl crate::document::BaseDocument {
             }
         }
         self.snapshots.clear();
-        drop(ua_or_user);
-        drop(author);
-
-        for event in animation_driver.finish(self) {
-            self.queue_event(event);
-        }
-        let sets = self.animations.sets.read();
-        self.has_active_animations = sets.values().any(|state| state.needs_animation_ticks());
-        drop(sets);
-
-        // Garbage collect the rule tree if Stylo's free-count heuristic says it is worthwhile.
-        //
-        // SAFETY: `maybe_gc` must be called on the rule tree's root and only while no other
-        // thread is accessing the tree. `root()` returns the root node, the rule tree is owned
-        // by this document's `Stylist` (we hold `&mut self`), and `traverse_dom` has returned,
-        // so no style traversal threads still hold references into it.
-        unsafe { self.stylist.rule_tree().root().maybe_gc() };
-
-        style::thread_state::exit(ThreadState::LAYOUT);
     }
 
     /// Compute the style of an element which the regular style traversal

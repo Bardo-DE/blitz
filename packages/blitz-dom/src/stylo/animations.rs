@@ -133,7 +133,10 @@ impl AnimationDriver {
     /// transitions which the traversal canceled or created (those created with no delay
     /// start in this same frame), drop the sets which are done with, and return the
     /// frame's events in the order they are to be dispatched in.
-    pub(super) fn finish(self, document: &BaseDocument) -> Vec<DomEvent> {
+    ///
+    /// Also returns the elements whose set changed during the traversal (a cancelled
+    /// entry, or Stylo's `ElementAnimationSet::dirty`), which need another restyle.
+    pub(super) fn finish(self, document: &BaseDocument) -> (Vec<DomEvent>, Vec<NodeId>) {
         let Self {
             now,
             timestamp,
@@ -141,6 +144,7 @@ impl AnimationDriver {
             animation_counts,
         } = self;
         let mut sets = document.animations.sets.write();
+        let mut changed = Vec::new();
         for (key, set) in sets.iter_mut() {
             let mut set_events = SetEvents::new(key, timestamp, &mut events);
             let old_animation_count = animation_counts.get(key).copied().unwrap_or(0);
@@ -195,6 +199,18 @@ impl AnimationDriver {
                 transition.is_new = false;
             }
 
+            let has_canceled = set
+                .animations
+                .iter()
+                .any(|animation| animation.state == AnimationState::Canceled)
+                || set
+                    .transitions
+                    .iter()
+                    .any(|transition| transition.state == AnimationState::Canceled);
+            if std::mem::take(&mut set.dirty) || has_canceled {
+                changed.push(NodeId::from_u64(key.node.id() as u64));
+            }
+
             set.clear_canceled_animations();
         }
         let mut finished = Vec::new();
@@ -244,7 +260,7 @@ impl AnimationDriver {
             });
         }
 
-        events
+        (events, changed)
     }
 }
 
