@@ -99,6 +99,7 @@ fn map_dom_event_to_ui_event(
 
         DomEventData::KeyPress(_) => None,
         DomEventData::Click(_) => None,
+        // Recreated by the sub-document's event driver from its pointer events
         DomEventData::AuxClick(_) => None,
         DomEventData::ContextMenu(_) => None,
         DomEventData::DoubleClick(_) => None,
@@ -153,6 +154,24 @@ fn map_dom_event_to_ui_event(
         }
     }?;
     Some(UiEvent::new(data, event.timestamp))
+}
+
+/// Whether an event forwarded to a sub-document or custom widget is fully handled there.
+///
+/// Pointer events (and the click events derived from them) also take the normal
+/// pointer path on the host node, so `click` and `contextmenu` are synthesized and
+/// bubble to the host's ancestors. Keyboard, IME and wheel events stay with the
+/// forwarded target.
+fn ends_after_forwarding(data: &DomEventData) -> bool {
+    matches!(
+        data,
+        DomEventData::KeyDown(_)
+            | DomEventData::KeyPress(_)
+            | DomEventData::KeyUp(_)
+            | DomEventData::Ime(_)
+            | DomEventData::AppleStandardKeybinding(_)
+            | DomEventData::Wheel(_)
+    )
 }
 
 pub(crate) fn handle_dom_event(
@@ -241,12 +260,14 @@ pub(crate) fn handle_dom_event(
             doc.set_focus_to_at(target_node_id, event.timestamp);
         }
 
-        return;
+        if ends_after_forwarding(&event.data) {
+            return;
+        }
     }
 
     // Handle event forwarding for custom widget
     #[cfg(feature = "custom-widget")]
-    if let Some(widget_data) = node
+    if let Some(widget_data) = doc.nodes[target_node_id]
         .element_data_mut()
         .and_then(|el| el.custom_widget_data_mut())
     {
@@ -278,7 +299,9 @@ pub(crate) fn handle_dom_event(
             doc.set_focus_to_at(target_node_id, event.timestamp);
         }
 
-        return;
+        if ends_after_forwarding(&event.data) {
+            return;
+        }
     }
 
     let timestamp = event.timestamp;

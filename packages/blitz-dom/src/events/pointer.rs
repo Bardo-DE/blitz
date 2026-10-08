@@ -214,6 +214,19 @@ fn touch_action_pan_axes(doc: &BaseDocument, node_id: NodeId) -> (bool, bool) {
     (allow_x, allow_y)
 }
 
+/// Whether pointer events on `node` are forwarded to a sub-document or custom widget,
+/// which own any drag that starts there (so the host never starts a text selection).
+fn forwards_pointer_events(node: &crate::Node) -> bool {
+    #[cfg(feature = "custom-widget")]
+    if node
+        .element_data()
+        .is_some_and(|el| el.custom_widget_data().is_some())
+    {
+        return true;
+    }
+    node.subdoc().is_some()
+}
+
 pub(crate) fn handle_pointermove(
     doc: &mut BaseDocument,
     target: NodeId,
@@ -235,14 +248,20 @@ pub(crate) fn handle_pointermove(
         let dy = event.page_y() - doc.mousedown_position.y;
         if dx.abs() > 2.0 || dy.abs() > 2.0 {
             match event.id.kind() {
+                // Only the primary button selects text; a jittery secondary-button
+                // press must still end in a context menu
+                PointerKind::Mouse | PointerKind::Pen
+                    if !buttons.contains(MouseEventButtons::Primary) => {}
                 PointerKind::Mouse | PointerKind::Pen => {
                     let selection_target = doc.mousedown_node_id.filter(|&id| {
                         let node = &doc.nodes[id];
-                        !node.element_data().is_some_and(|el| {
-                            matches!(el.special_data, SpecialElementData::TextInput(_))
-                        }) && node
-                            .primary_styles()
-                            .is_some_and(|style| style.clone_user_select() == UserSelect::Auto)
+                        !forwards_pointer_events(node)
+                            && !node.element_data().is_some_and(|el| {
+                                matches!(el.special_data, SpecialElementData::TextInput(_))
+                            })
+                            && node
+                                .primary_styles()
+                                .is_some_and(|style| style.clone_user_select() == UserSelect::Auto)
                             && node.parent.is_some_and(|parent| {
                                 doc.nodes[parent].primary_styles().is_some_and(|style| {
                                     style.clone_user_select() != UserSelect::None
@@ -428,8 +447,11 @@ pub(crate) fn handle_pointerdown(
     let (x, y) = (event.client_x(), event.client_y());
     let (button, mods) = (event.button, event.mods);
 
-    // A finger only moves focus once it is lifted without panning (see `handle_pointerup`)
-    let moves_focus = button == MouseEventButton::Main && !event.is_finger();
+    // A finger only moves focus once it is lifted without panning (see `handle_pointerup`).
+    // A node that forwards its pointer events has already taken focus by forwarding them.
+    let moves_focus = button == MouseEventButton::Main
+        && !event.is_finger()
+        && !forwards_pointer_events(&doc.nodes[target]);
 
     let Some(hit) = doc.hit(x, y) else {
         // Clear text selection when clicking outside any element
@@ -617,7 +639,7 @@ pub(crate) fn handle_pointerup(
     if do_click {
         match event.button {
             MouseEventButton::Main => {
-                if event.is_finger() {
+                if event.is_finger() && !forwards_pointer_events(&doc.nodes[target]) {
                     doc.focus_nearest_focussable_ancestor_at(target, timestamp);
                 }
                 doc.queue_ua_event(target, DomEventData::Click(event.clone()), timestamp);
