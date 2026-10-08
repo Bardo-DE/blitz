@@ -16,6 +16,7 @@ fn key_down(key: Key, modifiers: Modifiers) -> UiEvent {
         _ => None,
     };
     UiEvent::untimed(UiEventData::KeyDown(BlitzKeyEvent {
+        key_without_modifiers: key.clone(),
         key,
         code: Code::Unidentified,
         modifiers,

@@ -1340,6 +1340,7 @@ fn beforeinput_event_is_exposed_as_input_event_and_cancelable() {
     let key_down = |ch: &str| {
         UiEvent::untimed(UiEventData::KeyDown(BlitzKeyEvent {
             key: Key::Character(ch.into()),
+            key_without_modifiers: Key::Character(ch.into()),
             code: Code::Unidentified,
             modifiers: Modifiers::empty(),
             location: Location::Standard,
@@ -1457,6 +1458,7 @@ fn clipboard_events_expose_shared_data_and_bubble_to_ancestor() {
     for (key, code) in [("c", Code::KeyC), ("x", Code::KeyX)] {
         doc.handle_ui_event(UiEvent::untimed(UiEventData::KeyDown(BlitzKeyEvent {
             key: Key::Character(key.into()),
+            key_without_modifiers: Key::Character(key.into()),
             code,
             modifiers,
             location: Location::Standard,

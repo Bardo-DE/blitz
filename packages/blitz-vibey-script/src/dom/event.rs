@@ -335,6 +335,12 @@ fn add_key_fields(
     define_value(event, "keyCode", JsValue::from(key_code), context);
     define_value(event, "which", JsValue::from(key_code), context);
     define_value(event, "key", js_str(&data.key.to_string()), context);
+    define_value(
+        event,
+        "keyWithoutModifiers",
+        js_str(&data.key_without_modifiers.to_string()),
+        context,
+    );
     define_value(event, "code", js_str(&data.code.to_string()), context);
     define_value(
         event,
