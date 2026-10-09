@@ -1,4 +1,4 @@
-use crate::{BaseDocument, node::GeneratedTextInputEvent, util::ACTION_MOD};
+use crate::{BaseDocument, node::GeneratedTextInputEvent, util::is_action};
 use blitz_traits::node_id::NodeId;
 use blitz_traits::{
     SmolStr,
@@ -38,7 +38,7 @@ pub(crate) fn handle_key_or_input_event(
         }
 
         if event.state.is_pressed()
-            && event.modifiers.contains(ACTION_MOD)
+            && is_action(event.modifiers)
             && let Key::Character(key) = &event.key
         {
             let data = match key.as_str() {

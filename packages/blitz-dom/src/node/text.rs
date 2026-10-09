@@ -10,8 +10,7 @@ use parley::{FontContext, LayoutContext};
 use parley_web::TextEditor;
 use std::range::Range;
 
-use crate::text::parley::TextBrush;
-use crate::util::ACTION_MOD;
+use crate::util::is_action;
 
 pub enum GeneratedTextInputEvent {
     BeforeInput(BlitzBeforeInputEvent),
@@ -409,7 +408,7 @@ impl TextInputData {
 
         let mods = event.modifiers;
         let shift = mods.contains(Modifiers::SHIFT);
-        let action_mod = mods.contains(ACTION_MOD);
+        let action_mod = is_action(mods);
 
         match event.key {
             Key::Character(c) if action_mod && matches!(c.to_lowercase().as_str(), "a") => {
