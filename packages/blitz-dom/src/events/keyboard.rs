@@ -1,4 +1,4 @@
-use crate::{BaseDocument, node::GeneratedTextInputEvent, util::is_action};
+use crate::{BaseDocument, TextAction, node::GeneratedTextInputEvent};
 use blitz_traits::node_id::NodeId;
 use blitz_traits::{
     SmolStr,
@@ -37,14 +37,19 @@ pub(crate) fn handle_key_or_input_event(
             return;
         }
 
-        if event.state.is_pressed()
-            && is_action(event.modifiers)
-            && let Key::Character(key) = &event.key
-        {
-            let data = match key.as_str() {
-                "c" | "C" => Some(DomEventData::Copy(BlitzClipboardEvent::for_copy_or_cut())),
-                "x" | "X" => Some(DomEventData::Cut(BlitzClipboardEvent::for_copy_or_cut())),
-                "v" | "V" => {
+        if event.state.is_pressed() {
+            let data = match doc
+                .text_action_resolver
+                .resolve(&event.key, event.modifiers)
+            {
+                Some(TextAction::Copy) => {
+                    Some(DomEventData::Copy(BlitzClipboardEvent::for_copy_or_cut()))
+                }
+                Some(TextAction::Cut) => {
+                    Some(DomEventData::Cut(BlitzClipboardEvent::for_copy_or_cut()))
+                }
+                // The text arrives asynchronously, as a paste event.
+                Some(TextAction::Paste) => {
                     let _ = doc.shell_provider.request_clipboard_text();
                     return;
                 }
@@ -61,7 +66,12 @@ pub(crate) fn handle_key_or_input_event(
         }
 
         // Text insertion is the default action of the `keypress` event
-        if event.generates_keypress() {
+        // A character chord the embedder counts as a command is never typed.
+        let command_chord = matches!(event.key, Key::Character(_))
+            && doc
+                .text_action_resolver
+                .is_command_chord(&event.key, event.modifiers);
+        if !command_chord && event.generates_keypress() {
             doc.queue_ua_event(target, DomEventData::KeyPress(event.clone()), timestamp);
             return;
         }
@@ -84,6 +94,7 @@ pub(crate) fn handle_key_or_input_event(
                     .apply_keydown_event(
                         &mut doc.font_ctx.lock().unwrap(),
                         &mut doc.layout_ctx,
+                        &*doc.text_action_resolver,
                         blitz_key_event,
                     ),
                 KeyboardOrTextInputEvent::KeyPress(blitz_key_event) => {

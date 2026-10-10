@@ -10,7 +10,7 @@ use parley::{FontContext, LayoutContext};
 use parley_web::TextEditor;
 use std::range::Range;
 
-use crate::util::is_action;
+use crate::{TextAction, TextActionResolver};
 
 pub enum GeneratedTextInputEvent {
     BeforeInput(BlitzBeforeInputEvent),
@@ -400,6 +400,7 @@ impl TextInputData {
         &mut self,
         font_ctx: &mut FontContext,
         layout_ctx: &mut LayoutContext<TextBrush>,
+        text_action_resolver: &dyn TextActionResolver,
         event: BlitzKeyEvent,
     ) -> Option<GeneratedTextInputEvent> {
         if !event.state.is_pressed() || event.is_composing {
@@ -408,10 +409,10 @@ impl TextInputData {
 
         let mods = event.modifiers;
         let shift = mods.contains(Modifiers::SHIFT);
-        let action_mod = is_action(mods);
+        let action = text_action_resolver.resolve(&event.key, mods);
 
         match event.key {
-            Key::Character(c) if action_mod && matches!(c.to_lowercase().as_str(), "a") => {
+            _ if action == Some(TextAction::SelectAll) => {
                 let mut driver = self.editor.driver(font_ctx, layout_ctx);
                 if shift {
                     driver.collapse_selection()
@@ -420,15 +421,57 @@ impl TextInputData {
                 }
                 return Some(GeneratedTextInputEvent::Select);
             }
+            _ if action == Some(TextAction::WordLeft) => {
+                let mut driver = self.editor.driver(font_ctx, layout_ctx);
+                if shift {
+                    driver.select_word_left()
+                } else {
+                    driver.move_word_left()
+                }
+                return Some(GeneratedTextInputEvent::Select);
+            }
+            _ if action == Some(TextAction::WordRight) => {
+                let mut driver = self.editor.driver(font_ctx, layout_ctx);
+                if shift {
+                    driver.select_word_right()
+                } else {
+                    driver.move_word_right()
+                }
+                return Some(GeneratedTextInputEvent::Select);
+            }
+            _ if action == Some(TextAction::TextStart) => {
+                let mut driver = self.editor.driver(font_ctx, layout_ctx);
+                if shift {
+                    driver.select_to_text_start()
+                } else {
+                    driver.move_to_text_start()
+                }
+                return Some(GeneratedTextInputEvent::Select);
+            }
+            _ if action == Some(TextAction::TextEnd) => {
+                let mut driver = self.editor.driver(font_ctx, layout_ctx);
+                if shift {
+                    driver.select_to_text_end()
+                } else {
+                    driver.move_to_text_end()
+                }
+                return Some(GeneratedTextInputEvent::Select);
+            }
+            _ if action == Some(TextAction::DeleteWord) => {
+                return Some(GeneratedTextInputEvent::BeforeInput(
+                    self.before_input_event(BlitzInputType::DeleteWordForward, None, false),
+                ));
+            }
+            // On macOS this is handled by the apple standard keybindings
+            #[cfg(not(target_os = "macos"))]
+            _ if action == Some(TextAction::BackdeleteWord) => {
+                return Some(GeneratedTextInputEvent::BeforeInput(
+                    self.before_input_event(BlitzInputType::DeleteWordBackward, None, false),
+                ));
+            }
             Key::Named(NamedKey::ArrowLeft) => {
                 let mut driver = self.editor.driver(font_ctx, layout_ctx);
-                if action_mod {
-                    if shift {
-                        driver.select_word_left()
-                    } else {
-                        driver.move_word_left()
-                    }
-                } else if shift {
+                if shift {
                     driver.select_left()
                 } else {
                     driver.move_left()
@@ -437,13 +480,7 @@ impl TextInputData {
             }
             Key::Named(NamedKey::ArrowRight) => {
                 let mut driver = self.editor.driver(font_ctx, layout_ctx);
-                if action_mod {
-                    if shift {
-                        driver.select_word_right()
-                    } else {
-                        driver.move_word_right()
-                    }
-                } else if shift {
+                if shift {
                     driver.select_right()
                 } else {
                     driver.move_right()
@@ -470,13 +507,7 @@ impl TextInputData {
             }
             Key::Named(NamedKey::Home) => {
                 let mut driver = self.editor.driver(font_ctx, layout_ctx);
-                if action_mod {
-                    if shift {
-                        driver.select_to_text_start()
-                    } else {
-                        driver.move_to_text_start()
-                    }
-                } else if shift {
+                if shift {
                     driver.select_to_line_start()
                 } else {
                     driver.move_to_line_start()
@@ -485,13 +516,7 @@ impl TextInputData {
             }
             Key::Named(NamedKey::End) => {
                 let mut driver = self.editor.driver(font_ctx, layout_ctx);
-                if action_mod {
-                    if shift {
-                        driver.select_to_text_end()
-                    } else {
-                        driver.move_to_text_end()
-                    }
-                } else if shift {
+                if shift {
                     driver.select_to_line_end()
                 } else {
                     driver.move_to_line_end()
@@ -499,26 +524,16 @@ impl TextInputData {
                 return Some(GeneratedTextInputEvent::Select);
             }
             Key::Named(NamedKey::Delete) => {
-                let input_type = if action_mod {
-                    BlitzInputType::DeleteWordForward
-                } else {
-                    BlitzInputType::DeleteContentForward
-                };
                 return Some(GeneratedTextInputEvent::BeforeInput(
-                    self.before_input_event(input_type, None, false),
+                    self.before_input_event(BlitzInputType::DeleteContentForward, None, false),
                 ));
             }
 
             // On macOS this is handled by the apple standard keybindings
             #[cfg(not(target_os = "macos"))]
             Key::Named(NamedKey::Backspace) => {
-                let input_type = if action_mod {
-                    BlitzInputType::DeleteWordBackward
-                } else {
-                    BlitzInputType::DeleteContentBackward
-                };
                 return Some(GeneratedTextInputEvent::BeforeInput(
-                    self.before_input_event(input_type, None, false),
+                    self.before_input_event(BlitzInputType::DeleteContentBackward, None, false),
                 ));
             }
 
