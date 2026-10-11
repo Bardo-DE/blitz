@@ -624,6 +624,18 @@ impl<Rend: WindowRenderer> View<Rend> {
         // winit doesn't report when an event happened, so stamp it with the time it
         // was received.
         let now = self.now();
+        // A pointer event is hit-tested against the layout. The vdom may have changed the tree since the
+        // last paint (a poll applies mutations; only a redraw resolves them), so resolve first: otherwise the
+        // hit lands on the boxes of the previous frame, including nodes that are gone.
+        if matches!(
+            event,
+            WindowEvent::PointerMoved { .. }
+                | WindowEvent::PointerButton { .. }
+                | WindowEvent::PointerLeft { .. }
+                | WindowEvent::MouseWheel { .. }
+        ) {
+            self.doc.inner_mut().resolve_at_frame_time();
+        }
 
         match event {
             WindowEvent::Destroyed => {}
