@@ -24,7 +24,7 @@ mod devtools;
 pub use crate::application::BlitzApplication;
 pub use crate::event::{BlitzShellEvent, BlitzShellProxy};
 pub use crate::input::ViewInputState;
-pub use crate::window::{View, WindowConfig};
+pub use crate::window::{BuiltinKeys, View, WindowConfig};
 
 #[cfg(all(
     feature = "file-dialog",

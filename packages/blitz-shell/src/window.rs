@@ -54,10 +54,25 @@ fn content_size(size: PhysicalSize<u32>, insets: PhysicalInsets<u32>) -> (u32, u
     )
 }
 
+/// Whether the shell answers its own keys before the document hears them: Ctrl or Meta (the
+/// Super key) with `=`, `-` and `0` zoom the page, and Alt with `D`, `H` and `T` switch the
+/// layout overlay, the hover highlight and print the layout tree. An app that binds those keys
+/// itself (a terminal, where Alt+D and Ctrl+_ are the program's) turns them off and zooms through
+/// [`View::doc`]'s viewport.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BuiltinKeys {
+    /// The shell zooms and toggles its overlays on those keys, and the document hears them too.
+    #[default]
+    On,
+    /// Every key goes to the document only.
+    Off,
+}
+
 pub struct WindowConfig<Rend: WindowRenderer> {
     doc: Box<dyn Document>,
     pub(crate) attributes: WindowAttributes,
     renderer: Rend,
+    builtin_keys: BuiltinKeys,
 }
 
 impl<Rend: WindowRenderer> WindowConfig<Rend> {
@@ -74,7 +89,14 @@ impl<Rend: WindowRenderer> WindowConfig<Rend> {
             doc,
             attributes,
             renderer,
+            builtin_keys: BuiltinKeys::default(),
         }
+    }
+
+    /// Whether the window answers its own zoom and overlay keys (on unless turned off).
+    pub fn with_builtin_keys(mut self, keys: BuiltinKeys) -> Self {
+        self.builtin_keys = keys;
+        self
     }
 }
 
@@ -88,6 +110,8 @@ pub struct View<Rend: WindowRenderer> {
     pub window: Arc<dyn Window>,
 
     pub theme_override: Option<Theme>,
+    /// Whether the shell answers its own zoom and overlay keys.
+    pub builtin_keys: BuiltinKeys,
     pub input_state: ViewInputState,
     /// The drag from another application that is over the window (if any)
     incoming_drag: Option<IncomingDrag>,
@@ -210,6 +234,7 @@ impl<Rend: WindowRenderer> View<Rend> {
             clock_origin: Instant::now(),
             input_state: ViewInputState::default(),
             incoming_drag: None,
+            builtin_keys: config.builtin_keys,
             proxy: proxy.clone(),
             window: winit_window.clone(),
             doc,
@@ -691,7 +716,10 @@ impl<Rend: WindowRenderer> View<Rend> {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 let modifiers = self.input_state.modifiers();
-                if let PhysicalKey::Code(key_code) = event.physical_key && event.state.is_pressed() {
+                if let PhysicalKey::Code(key_code) = event.physical_key
+                    && event.state.is_pressed()
+                    && self.builtin_keys == BuiltinKeys::On
+                {
                         let ctrl = modifiers.contains(Modifiers::CONTROL);
                         let meta = modifiers.contains(Modifiers::META);
                         let alt = modifiers.contains(Modifiers::ALT);
