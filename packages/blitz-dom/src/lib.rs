@@ -63,6 +63,7 @@ mod selection;
 mod stylo;
 mod stylo_to_cursor_icon;
 mod stylo_to_kurbo;
+mod tab_order;
 pub mod text;
 mod text_action;
 /// White space collapsing and offset mapping for inline layout text.
