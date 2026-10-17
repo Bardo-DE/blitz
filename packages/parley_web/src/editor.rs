@@ -3,6 +3,7 @@
 
 use std::borrow::Cow;
 use std::fmt::Debug;
+use std::num::NonZeroUsize;
 use std::range::Range;
 
 use icu_segmenter::GraphemeClusterSegmenter;
@@ -462,6 +463,42 @@ where
         if !self.edit_masked("", |_, caret| Range::from(0..caret)) {
             self.plain().backdelete_word();
         }
+    }
+
+    /// Delete `len` bytes before the selection, leaving the selection selected. Does nothing
+    /// if that would cut a character in two.
+    pub fn delete_bytes_before_selection(&mut self, len: NonZeroUsize) {
+        if !self.editor.is_masked() {
+            self.plain().delete_bytes_before_selection(len);
+            return;
+        }
+        let selection = self.editor.selection_range();
+        let start = selection.start.saturating_sub(len.get());
+        if !self.editor.raw_text().is_char_boundary(start) {
+            return;
+        }
+        let selected = selection.end - selection.start;
+        self.replace_masked(Range::from(start..selection.start), "");
+        self.select_byte_range(start, start + selected);
+    }
+
+    /// Delete `len` bytes after the selection, leaving the selection selected. Does nothing
+    /// if that would cut a character in two.
+    pub fn delete_bytes_after_selection(&mut self, len: NonZeroUsize) {
+        if !self.editor.is_masked() {
+            self.plain().delete_bytes_after_selection(len);
+            return;
+        }
+        let selection = self.editor.selection_range();
+        let end = selection
+            .end
+            .saturating_add(len.get())
+            .min(self.editor.raw_text().len());
+        if !self.editor.raw_text().is_char_boundary(end) {
+            return;
+        }
+        self.replace_masked(Range::from(selection.end..end), "");
+        self.select_byte_range(selection.start, selection.end);
     }
 
     // --- IME ---

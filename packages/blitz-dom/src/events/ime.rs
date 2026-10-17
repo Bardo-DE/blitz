@@ -101,12 +101,39 @@ impl BaseDocument {
         else {
             return events;
         };
+        if let BlitzImeEvent::DeleteSurrounding {
+            before_bytes,
+            after_bytes,
+        } = event
+        {
+            // A commit that replaces the cleared pre-edit still ends this composition
+            if input.editor.is_composing()
+                && let Some(ime) = self
+                    .ime_composition
+                    .as_mut()
+                    .filter(|ime| ime.target == target)
+            {
+                ime.state = CompositionState::PendingEnd;
+            }
+            let previous = input.selection_endpoints();
+            events.extend(input.delete_surrounding(
+                &mut self.font_ctx.lock().unwrap(),
+                &mut self.layout_ctx,
+                before_bytes,
+                after_bytes,
+            ));
+            if input.selection_endpoints() != previous {
+                events.push(GeneratedTextInputEvent::SelectionChange);
+            }
+            return events;
+        }
         let previous = input.selection_endpoints();
         let composition = self
             .ime_composition
             .as_mut()
             .filter(|ime| ime.target == target);
         match event {
+            // `DeleteSurrounding` was handled above
             BlitzImeEvent::Enabled | BlitzImeEvent::DeleteSurrounding { .. } => {}
             BlitzImeEvent::Disabled => {
                 input
