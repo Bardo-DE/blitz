@@ -421,6 +421,9 @@ impl TextInputData {
                 }
                 return Some(GeneratedTextInputEvent::Select);
             }
+            // On macOS AppKit turns this key into a standard key binding (`moveRight:` and the
+            // like), which moves the caret too: handling the key as well moved it twice.
+            #[cfg(not(target_os = "macos"))]
             _ if action == Some(TextAction::WordLeft) => {
                 let mut driver = self.editor.driver(font_ctx, layout_ctx);
                 if shift {
@@ -430,6 +433,9 @@ impl TextInputData {
                 }
                 return Some(GeneratedTextInputEvent::Select);
             }
+            // On macOS AppKit turns this key into a standard key binding (`moveWordRight:` and the
+            // like), which moves the caret too: handling the key as well moved it twice.
+            #[cfg(not(target_os = "macos"))]
             _ if action == Some(TextAction::WordRight) => {
                 let mut driver = self.editor.driver(font_ctx, layout_ctx);
                 if shift {
@@ -469,6 +475,9 @@ impl TextInputData {
                     self.before_input_event(BlitzInputType::DeleteWordBackward, None, false),
                 ));
             }
+            // On macOS AppKit turns this key into a standard key binding (`moveRight:` and the
+            // like), which moves the caret too: handling the key as well moved it twice.
+            #[cfg(not(target_os = "macos"))]
             Key::Named(NamedKey::ArrowLeft) => {
                 let mut driver = self.editor.driver(font_ctx, layout_ctx);
                 if shift {
@@ -478,6 +487,9 @@ impl TextInputData {
                 }
                 return Some(GeneratedTextInputEvent::Select);
             }
+            // On macOS AppKit turns this key into a standard key binding (`moveRight:` and the
+            // like), which moves the caret too: handling the key as well moved it twice.
+            #[cfg(not(target_os = "macos"))]
             Key::Named(NamedKey::ArrowRight) => {
                 let mut driver = self.editor.driver(font_ctx, layout_ctx);
                 if shift {
@@ -487,6 +499,9 @@ impl TextInputData {
                 }
                 return Some(GeneratedTextInputEvent::Select);
             }
+            // On macOS AppKit turns this key into a standard key binding (`moveRight:` and the
+            // like), which moves the caret too: handling the key as well moved it twice.
+            #[cfg(not(target_os = "macos"))]
             Key::Named(NamedKey::ArrowUp) => {
                 let mut driver = self.editor.driver(font_ctx, layout_ctx);
                 if shift {
@@ -496,6 +511,9 @@ impl TextInputData {
                 }
                 return Some(GeneratedTextInputEvent::Select);
             }
+            // On macOS AppKit turns this key into a standard key binding (`moveRight:` and the
+            // like), which moves the caret too: handling the key as well moved it twice.
+            #[cfg(not(target_os = "macos"))]
             Key::Named(NamedKey::ArrowDown) => {
                 let mut driver = self.editor.driver(font_ctx, layout_ctx);
                 if shift {
@@ -523,6 +541,9 @@ impl TextInputData {
                 }
                 return Some(GeneratedTextInputEvent::Select);
             }
+            // On macOS AppKit turns this key into a standard key binding (`moveRight:` and the
+            // like), which moves the caret too: handling the key as well moved it twice.
+            #[cfg(not(target_os = "macos"))]
             Key::Named(NamedKey::Delete) => {
                 return Some(GeneratedTextInputEvent::BeforeInput(
                     self.before_input_event(BlitzInputType::DeleteContentForward, None, false),
