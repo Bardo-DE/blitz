@@ -34,4 +34,4 @@ pub use stylo_data::ComputedStyleRef;
 pub use surrounding_text::{SURROUNDING_TEXT_MAX_BYTES, SurroundingText};
 #[cfg(feature = "svg")]
 pub use svg::{SvgImageData, SvgIntrinsicDimensions};
-pub use text::{GeneratedTextInputEvent, TextInputData};
+pub use text::{GeneratedTextInputEvent, TextInputData, TextOverflowCut, TextOverflowMarker};
