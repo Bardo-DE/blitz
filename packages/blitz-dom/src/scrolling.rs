@@ -510,7 +510,7 @@ impl BaseDocument {
 
     /// Write a scroll target's offset (which must already be clamped to its scrollable
     /// range), dispatching a `scroll` event and returning whether the offset changed.
-    fn write_scroll_offset(
+    pub(crate) fn write_scroll_offset(
         &mut self,
         target: ScrollTarget,
         offset: Point<f64>,
