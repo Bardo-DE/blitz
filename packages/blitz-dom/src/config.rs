@@ -97,6 +97,7 @@ impl Default for DocumentConfig {
             abort_signal: None,
             subdocument_depth: 0,
             time_origin: Timestamp::ZERO,
+            text_action_resolver: None,
             #[cfg(feature = "devtools")]
             devtools_provider: None,
         }
