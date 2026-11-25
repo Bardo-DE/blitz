@@ -103,6 +103,7 @@ mod raster_image_paint;
 mod redirected_image;
 mod rem_after_viewport_change;
 mod render_blocking_stylesheet;
+mod replaced_border_box_min_content;
 mod reset_event;
 mod resize_observer;
 mod resize_restyle;
