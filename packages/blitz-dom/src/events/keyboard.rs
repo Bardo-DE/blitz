@@ -17,15 +17,17 @@ pub(super) enum KeyboardOrTextInputEvent {
     AppleStandardKeyBinding(SmolStr),
 }
 
+/// Runs a key's or a command's default action. Returns whether it edited (or moved the caret
+/// in) the focused text input.
 pub(crate) fn handle_key_or_input_event(
     doc: &mut BaseDocument,
     target: NodeId,
     event: KeyboardOrTextInputEvent,
     timestamp: Timestamp,
-) {
+) -> bool {
     if let KeyboardOrTextInputEvent::KeyDown(event) = &event {
         if event.is_composing {
-            return;
+            return false;
         }
         if event.key == Key::Named(NamedKey::Tab) {
             let backwards = event.modifiers.contains(Modifiers::SHIFT);
@@ -36,7 +38,7 @@ pub(crate) fn handle_key_or_input_event(
             }
             // The focus may also have moved on inside a sub-document, leaving the host's as it was
             doc.shell_provider.request_redraw();
-            return;
+            return false;
         }
 
         if event.state.is_pressed() {
@@ -53,7 +55,7 @@ pub(crate) fn handle_key_or_input_event(
                 // The text arrives asynchronously, as a paste event.
                 Some(TextAction::Paste) => {
                     let _ = doc.shell_provider.request_clipboard_text();
-                    return;
+                    return false;
                 }
                 _ => None,
             };
@@ -63,7 +65,7 @@ pub(crate) fn handle_key_or_input_event(
                     .or_else(|| doc.find_body_node().map(|body| body.id))
                     .unwrap_or(target);
                 doc.queue_ua_event(target, data, timestamp);
-                return;
+                return false;
             }
         }
 
@@ -75,18 +77,18 @@ pub(crate) fn handle_key_or_input_event(
                 .is_command_chord(&event.key, event.modifiers);
         if !command_chord && event.generates_keypress() {
             doc.queue_ua_event(target, DomEventData::KeyPress(event.clone()), timestamp);
-            return;
+            return false;
         }
     }
 
     if let Some(node_id) = doc.focus_node_id {
         if target != node_id {
-            return;
+            return false;
         }
 
         let node = &mut doc.nodes[node_id];
         let Some(element_data) = node.element_data_mut() else {
-            return;
+            return false;
         };
 
         if let Some(input_data) = element_data.text_input_data_mut() {
@@ -117,14 +119,17 @@ pub(crate) fn handle_key_or_input_event(
             if let Some(selection) = selection {
                 doc.queue_ua_event(node_id, DomEventData::Select(selection), timestamp);
             }
+            let edited = generated_event.is_some();
             if let Some(generated_event) = generated_event {
                 doc.apply_generated_text_input_event(node_id, generated_event, timestamp);
             }
             if selection_changed {
                 doc.queue_selectionchange(node_id, timestamp);
             }
+            return edited;
         }
     }
+    false
 }
 
 pub(crate) fn handle_before_input_event(

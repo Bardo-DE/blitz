@@ -381,6 +381,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
                 self.dispatch_input_event(target, DomEventData::Wheel(data), timestamp)
             }
             UiEventData::KeyUp(mut data) => {
+                self.doc.inner_mut().held_key_commands.clear();
                 data.is_composing |= self.doc.inner().is_composing_node(target);
                 self.dispatch_input_event(target, DomEventData::KeyUp(data), timestamp)
             }
@@ -389,7 +390,9 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
                 doc.finish_pending_composition(target, timestamp);
                 data.is_composing |= doc.is_composing_node(target);
                 drop(doc);
-                self.dispatch_input_event(target, DomEventData::KeyDown(data), timestamp)
+                self.dispatch_input_event(target, DomEventData::KeyDown(data), timestamp);
+                // A cancelled keydown runs no default action: its commands go with it.
+                self.doc.inner_mut().held_key_commands.clear();
             }
             UiEventData::Ime(data) => {
                 self.dispatch_input_event(target, DomEventData::Ime(data), timestamp)
@@ -411,15 +414,11 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
                     );
                 }
             }
+            // AppKit sends the command it made of a key before the key itself: it waits for the
+            // key's keydown, whose default action it is, so a handler that cancels the keydown
+            // (Enter in a field that submits) cancels it too.
             UiEventData::AppleStandardKeybinding(data) => {
-                let mut dom_event = DomEvent::new(
-                    target,
-                    DomEventData::AppleStandardKeybinding(data),
-                    EventDispatchSource::Input,
-                    timestamp,
-                );
-                self.run_default_action(&mut dom_event, false);
-                self.flush_pending_events();
+                self.doc.inner_mut().held_key_commands.push(data);
             }
             UiEventData::DragOver(data) => {
                 self.dispatch_input_event(target, DomEventData::DragOver(data), timestamp)

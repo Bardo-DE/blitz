@@ -231,6 +231,11 @@ pub(crate) fn handle_dom_event(
     }
 
     let target_node_id = event.target;
+    // The commands AppKit made of a key come before it; they go with its keydown.
+    let held_commands = match &event.data {
+        DomEventData::KeyDown(_) => std::mem::take(&mut doc.held_key_commands),
+        _ => Vec::new(),
+    };
     let node = &mut doc.nodes[target_node_id];
     let pos = node.absolute_position(0.0, 0.0);
 
@@ -260,6 +265,12 @@ pub(crate) fn handle_dom_event(
         let ui_event = map_dom_event_to_ui_event(event, pos, viewport_scroll);
 
         if let Some(ui_event) = ui_event {
+            for command in held_commands.iter().cloned() {
+                sub_doc.handle_ui_event(UiEvent::new(
+                    UiEventData::AppleStandardKeybinding(command),
+                    event.timestamp,
+                ));
+            }
             sub_doc.handle_ui_event(ui_event);
         }
 
@@ -349,12 +360,26 @@ pub(crate) fn handle_dom_event(
             handle_click(doc, target_node_id, event, timestamp);
         }
         DomEventData::KeyDown(event) => {
-            handle_key_or_input_event(
-                doc,
-                target_node_id,
-                KeyboardOrTextInputEvent::KeyDown(event.clone()),
-                timestamp,
-            );
+            // The key's commands are its default action first; a key whose command edited the
+            // text input does not edit it again (on macOS Return is both `insertNewline:` and
+            // Enter, and would add two lines).
+            let mut edited = false;
+            for command in held_commands {
+                edited |= handle_key_or_input_event(
+                    doc,
+                    target_node_id,
+                    KeyboardOrTextInputEvent::AppleStandardKeyBinding(command),
+                    timestamp,
+                );
+            }
+            if !edited {
+                handle_key_or_input_event(
+                    doc,
+                    target_node_id,
+                    KeyboardOrTextInputEvent::KeyDown(event.clone()),
+                    timestamp,
+                );
+            }
         }
         DomEventData::KeyPress(event) => {
             handle_key_or_input_event(
