@@ -263,11 +263,18 @@ pub(crate) fn handle_dom_event(
             sub_doc.handle_ui_event(ui_event);
         }
 
+        // What the sub-document's own wheel scroll left over continues with the host's
+        // scroll ancestors, as for a wheel over any node that cannot scroll further.
+        let leftover = sub_doc.inner_mut().take_unconsumed_wheel();
+
         if set_focus {
             doc.set_focus_to_at(target_node_id, event.timestamp);
         }
 
         if ends_after_forwarding(&event.data) {
+            if doc.chain_wheel_leftover(target_node_id, leftover, event.timestamp) {
+                doc.shell_provider.request_redraw();
+            }
             return;
         }
     }

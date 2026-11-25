@@ -374,6 +374,10 @@ pub struct BaseDocument {
     /// Scrollers which have moved and are awaiting a `scrollend` event. Includes scrolls
     /// which have already ended but whose `scrollend` has not been queued yet.
     pub(crate) active_scroll_nodes: Vec<ScrollTarget>,
+    /// The part of the last wheel scroll that no scroller in this document could consume,
+    /// in scroll offset terms. A document hosting this one takes it with
+    /// [`take_unconsumed_wheel`](Self::take_unconsumed_wheel) to continue the scroll.
+    pub(crate) unconsumed_wheel: crate::Point<f64>,
     /// Events which have been generated but not yet dispatched. Drained by the
     /// [`EventDriver`](crate::EventDriver).
     pending_events: EventQueue,
@@ -641,6 +645,7 @@ impl BaseDocument {
             hovered_scrollbar: None,
             scrollbar_activity: HashMap::new(),
             scroll_animation: ScrollAnimationState::None,
+            unconsumed_wheel: crate::Point::ZERO,
             active_scroll_nodes: Vec::new(),
             pending_events: EventQueue::default(),
             pending_selectionchange: Vec::new(),
@@ -2765,6 +2770,12 @@ impl BaseDocument {
             element: Default::default(),
             active_pointers: Default::default(),
         }
+    }
+
+    /// Take (and reset) the part of the last wheel scroll that nothing in this document
+    /// could consume.
+    pub(crate) fn take_unconsumed_wheel(&mut self) -> crate::Point<f64> {
+        std::mem::replace(&mut self.unconsumed_wheel, crate::Point::ZERO)
     }
 
     pub fn get_hover_node_id(&self) -> Option<NodeId> {
