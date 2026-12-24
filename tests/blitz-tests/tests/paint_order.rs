@@ -133,7 +133,7 @@ fn later_fixed_box_over_rows(context: &str) {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_frame_time();
     let card = doc.query_selector("#card").unwrap().unwrap();
     assert_eq!(
         doc.hit(50.0, 50.0).map(|hit| hit.node_id),

@@ -6,7 +6,7 @@ use blitz_dom::{DocumentConfig, Widget};
 use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_test_harness::{Harness, HarnessOptions, pointer_event};
 use blitz_traits::events::{
-    BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, UiEvent,
+    BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, UiEvent, UiEventData,
 };
 use blitz_traits::shell::{ColorScheme, Viewport};
 use keyboard_types::Modifiers;
@@ -23,7 +23,7 @@ const PAGE: &str = r#"<html><body style="margin:0">
 
 fn at(button: MouseEventButton, held: MouseEventButtons) -> BlitzPointerEvent {
     pointer_event(
-        BlitzPointerId::Mouse,
+        BlitzPointerId::MOUSE,
         50.0,
         50.0,
         button,
@@ -35,8 +35,8 @@ fn at(button: MouseEventButton, held: MouseEventButtons) -> BlitzPointerEvent {
 fn press_release(button: MouseEventButton) -> [UiEvent; 2] {
     let held = MouseEventButtons::from(button);
     [
-        UiEvent::PointerDown(at(button, held)),
-        UiEvent::PointerUp(at(button, MouseEventButtons::None)),
+        UiEvent::untimed(UiEventData::PointerDown(at(button, held))),
+        UiEvent::untimed(UiEventData::PointerUp(at(button, MouseEventButtons::None))),
     ]
 }
 
@@ -137,7 +137,7 @@ fn a_jittery_drag_over_a_custom_widget_starts_no_selection() {
     let mut harness = with_widget();
     let held = MouseEventButtons::from(MouseEventButton::Secondary);
     let moved = pointer_event(
-        BlitzPointerId::Mouse,
+        BlitzPointerId::MOUSE,
         60.0,
         58.0,
         MouseEventButton::Secondary,
@@ -146,9 +146,12 @@ fn a_jittery_drag_over_a_custom_widget_starts_no_selection() {
     );
     let outer = harness.node("#outer");
     let names = harness.dispatch_recorded_chains([
-        UiEvent::PointerDown(at(MouseEventButton::Secondary, held)),
-        UiEvent::PointerMove(moved.clone()),
-        UiEvent::PointerUp(moved),
+        UiEvent::untimed(UiEventData::PointerDown(at(
+            MouseEventButton::Secondary,
+            held,
+        ))),
+        UiEvent::untimed(UiEventData::PointerMove(moved.clone())),
+        UiEvent::untimed(UiEventData::PointerUp(moved)),
     ]);
     assert!(
         names
@@ -195,7 +198,7 @@ fn a_right_click_on_a_link_in_a_sub_document_reaches_the_host_with_the_link_unde
         .get_node_mut(host)
         .and_then(|n| n.subdoc_mut())
         .expect("the sub-document");
-    sub.inner_mut().resolve(0.0);
+    sub.inner_mut().resolve_at_frame_time();
     let inner = sub.inner();
     let hit = inner.hit(10.0, 10.0).expect("something under the pointer");
     let (mut id, mut href) = (Some(hit.node_id), None);

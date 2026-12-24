@@ -297,15 +297,15 @@ fn set_class(doc: &mut HtmlDocument, value: &str) {
 #[test]
 fn cancelled_animation_leaves_no_value_behind() {
     let mut doc = HtmlDocument::from_html(FADE, DocumentConfig::default());
-    doc.resolve(0.0);
-    doc.resolve(0.25);
+    doc.resolve_at_frame_time();
+    doc.resolve_frame(at(0.25));
     assert!((opacity_of(&doc) - 0.25).abs() < 0.01, "animating");
 
     set_class(&mut doc, "");
-    doc.resolve(0.5);
+    doc.resolve_frame(at(0.5));
     assert_eq!(opacity_of(&doc), 1.0, "resting value after cancel");
 
-    doc.resolve(0.75);
+    doc.resolve_frame(at(0.75));
     assert_eq!(opacity_of(&doc), 1.0, "still at rest");
 }
 
@@ -314,9 +314,14 @@ fn cancelled_animation_leaves_no_value_behind() {
 #[test]
 fn finished_animation_removed_leaves_no_value_behind() {
     let mut doc = HtmlDocument::from_html(FADE, DocumentConfig::default());
-    doc.resolve(0.0);
-    doc.resolve(1.5);
+    doc.resolve_at_frame_time();
+    doc.resolve_frame(at(1.5));
     set_class(&mut doc, "");
-    doc.resolve(2.0);
+    doc.resolve_frame(at(2.0));
     assert_eq!(opacity_of(&doc), 1.0);
+}
+
+/// The frame time `seconds` after the document's time origin.
+fn at(seconds: f64) -> Timestamp {
+    Timestamp::from_duration(Duration::from_secs_f64(seconds))
 }

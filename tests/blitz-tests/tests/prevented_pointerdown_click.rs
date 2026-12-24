@@ -10,7 +10,7 @@ use blitz_dom::{Document, DocumentConfig, EventDriver, EventHandler, NodeId};
 use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::events::{
     BlitzPointerEvent, BlitzPointerId, DomEvent, DomEventData, EventState, MouseEventButton,
-    MouseEventButtons, Point, PointerCoords, PointerDetails, UiEvent,
+    MouseEventButtons, Point, PointerCoords, PointerDetails, UiEvent, UiEventData,
 };
 use blitz_traits::shell::{ColorScheme, Viewport};
 use std::cell::RefCell;
@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 fn pointer_event(x: f32, y: f32, buttons: MouseEventButtons) -> BlitzPointerEvent {
     BlitzPointerEvent {
-        id: BlitzPointerId::Mouse,
+        id: BlitzPointerId::MOUSE,
         is_primary: true,
         coords: PointerCoords {
             page_x: x,
@@ -73,25 +73,31 @@ fn page() -> HtmlDocument {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_frame_time();
     doc
 }
 
 /// Press and release at `(x, 20)`, the pointer moving to `(x + travel, 20)` while the button is held.
 fn click(driver: &mut EventDriver<'_, Item>, x: f32, travel: f32) {
     let held = MouseEventButtons::Primary;
-    driver.handle_ui_event(UiEvent::PointerMove(pointer_event(
+    driver.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(pointer_event(
         x,
         20.0,
         MouseEventButtons::None,
-    )));
-    driver.handle_ui_event(UiEvent::PointerDown(pointer_event(x, 20.0, held)));
-    driver.handle_ui_event(UiEvent::PointerMove(pointer_event(x + travel, 20.0, held)));
-    driver.handle_ui_event(UiEvent::PointerUp(pointer_event(
+    ))));
+    driver.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(pointer_event(
+        x, 20.0, held,
+    ))));
+    driver.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(pointer_event(
+        x + travel,
+        20.0,
+        held,
+    ))));
+    driver.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(pointer_event(
         x + travel,
         20.0,
         MouseEventButtons::None,
-    )));
+    ))));
 }
 
 #[test]

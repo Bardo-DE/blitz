@@ -6,7 +6,7 @@
 
 use blitz_dom::{Document, DocumentConfig, EventDriver, NoopEventHandler};
 use blitz_html::{HtmlDocument, HtmlProvider};
-use blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
+use blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent, UiEventData};
 use blitz_traits::shell::{ColorScheme, Viewport};
 use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
 use std::sync::Arc;
@@ -20,7 +20,7 @@ fn page() -> HtmlDocument {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_frame_time();
     doc
 }
 
@@ -41,26 +41,27 @@ fn key(key: Key, code: Code, mods: Modifiers, state: KeyState) -> BlitzKeyEvent 
 /// One press as AppKit delivers it: the binding, then the key down and up.
 fn press(doc: &mut HtmlDocument, k: Key, code: Code, mods: Modifiers, binding: &str) {
     let mut driver = EventDriver::new(doc, NoopEventHandler);
-    driver.handle_ui_event(UiEvent::AppleStandardKeybinding(binding.into()));
-    driver.handle_ui_event(UiEvent::KeyDown(key(
+    driver.handle_ui_event(UiEvent::untimed(UiEventData::AppleStandardKeybinding(
+        binding.into(),
+    )));
+    driver.handle_ui_event(UiEvent::untimed(UiEventData::KeyDown(key(
         k.clone(),
         code,
         mods,
         KeyState::Pressed,
-    )));
-    driver.handle_ui_event(UiEvent::KeyUp(key(k, code, mods, KeyState::Released)));
+    ))));
+    driver.handle_ui_event(UiEvent::untimed(UiEventData::KeyUp(key(
+        k,
+        code,
+        mods,
+        KeyState::Released,
+    ))));
 }
 
 fn caret(doc: &HtmlDocument) -> usize {
     let id = doc.query_selector("#field").unwrap().unwrap();
     let input = doc.get_node(id).unwrap().element_data().unwrap();
-    input
-        .text_input_data()
-        .unwrap()
-        .editor
-        .raw_selection()
-        .focus()
-        .index()
+    input.text_input_data().unwrap().editor.selection_focus()
 }
 
 #[test]

@@ -67,22 +67,16 @@ pub(crate) fn surrounding_of(
 impl TextInputData {
     /// The text around the caret, for the input method (see [`SurroundingText`]).
     pub fn surrounding_text(&self) -> SurroundingText {
-        let selection = self.editor.raw_selection();
-        match self.editor.raw_compose() {
+        match self.editor.compose_start() {
             None => surrounding_of(
                 self.editor.raw_text(),
-                selection.focus().index(),
-                selection.anchor().index(),
+                self.editor.selection_focus(),
+                self.editor.selection_anchor(),
                 SURROUNDING_TEXT_MAX_BYTES,
             ),
             Some(pre_edit) => {
-                let text = self.editor.text().to_string();
-                surrounding_of(
-                    &text,
-                    pre_edit.start,
-                    pre_edit.start,
-                    SURROUNDING_TEXT_MAX_BYTES,
-                )
+                let text = self.editor.text();
+                surrounding_of(&text, pre_edit, pre_edit, SURROUNDING_TEXT_MAX_BYTES)
             }
         }
     }
@@ -101,7 +95,6 @@ impl BaseDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use blitz_traits::events::BlitzImeEvent;
     use parley::{FontContext, LayoutContext};
 
     use crate::node::TextBrush;
@@ -194,11 +187,9 @@ mod tests {
     #[test]
     fn a_pre_edit_is_left_out_and_the_caret_stands_where_it_starts() {
         let mut data = input("abcdef", 3, 3);
-        data.apply_ime_event(
-            &mut FontContext::new(),
-            &mut LayoutContext::new(),
-            BlitzImeEvent::Preedit("ni".to_string(), Some((2, 2))),
-        );
+        data.editor
+            .driver(&mut FontContext::new(), &mut LayoutContext::new())
+            .set_compose("ni", Some((2, 2)));
         assert_eq!(data.editor.raw_text(), "abcnidef");
         assert_eq!(
             data.surrounding_text(),

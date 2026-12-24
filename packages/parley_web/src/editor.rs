@@ -188,6 +188,13 @@ where
         self.mask.is_some()
     }
 
+    /// The byte offset in [`raw_text`](Self::raw_text) where the IME preedit text starts (or,
+    /// for a masked editor, will be inserted), while the IME is composing.
+    pub fn compose_start(&self) -> Option<usize> {
+        let start = self.editor.raw_compose().as_ref()?.start;
+        Some(self.value_offset(start))
+    }
+
     // --- Selection ---
 
     /// The offset in [`raw_text`](Self::raw_text) of an offset in the displayed text.

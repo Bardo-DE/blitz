@@ -23,7 +23,7 @@ fn a_bordered_picture_in_a_min_content_track_lays_out_with_a_zero_content_box() 
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_frame_time();
     let id = doc
         .query_selector("#picture")
         .expect("a valid selector")
@@ -40,7 +40,7 @@ fn a_bordered_picture_in_a_min_content_track_lays_out_with_a_zero_content_box() 
     doc.get_node_mut(id)
         .expect("the node")
         .mark_ancestors_dirty();
-    doc.resolve(0.0);
+    doc.resolve_at_frame_time();
     let size = doc.get_node(id).expect("the node").final_layout().size;
     assert!(
         size.width >= 2.0 && size.height >= 2.0,

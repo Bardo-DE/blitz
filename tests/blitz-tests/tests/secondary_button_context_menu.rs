@@ -3,7 +3,9 @@
 //! what suppresses the click and context-menu events on release.
 
 use blitz_test_harness::{Harness, HarnessOptions, pointer_event};
-use blitz_traits::events::{BlitzPointerId, MouseEventButton, MouseEventButtons, UiEvent};
+use blitz_traits::events::{
+    BlitzPointerId, MouseEventButton, MouseEventButtons, UiEvent, UiEventData,
+};
 use keyboard_types::Modifiers;
 
 fn harness() -> Harness {
@@ -26,7 +28,7 @@ fn at(
     held: MouseEventButtons,
 ) -> blitz_traits::events::BlitzPointerEvent {
     pointer_event(
-        BlitzPointerId::Mouse,
+        BlitzPointerId::MOUSE,
         x,
         y,
         button,
@@ -39,9 +41,14 @@ fn press_jitter_release(button: MouseEventButton) -> Vec<String> {
     let mut harness = harness();
     let held = MouseEventButtons::from(button);
     harness.dispatch_recorded([
-        UiEvent::PointerDown(at(20.0, 10.0, button, held)),
-        UiEvent::PointerMove(at(26.0, 12.0, button, held)),
-        UiEvent::PointerUp(at(26.0, 12.0, button, MouseEventButtons::None)),
+        UiEvent::untimed(UiEventData::PointerDown(at(20.0, 10.0, button, held))),
+        UiEvent::untimed(UiEventData::PointerMove(at(26.0, 12.0, button, held))),
+        UiEvent::untimed(UiEventData::PointerUp(at(
+            26.0,
+            12.0,
+            button,
+            MouseEventButtons::None,
+        ))),
     ])
 }
 

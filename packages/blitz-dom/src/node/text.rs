@@ -10,6 +10,7 @@ use parley::{FontContext, LayoutContext};
 use parley_web::TextEditor;
 use std::range::Range;
 
+use crate::text::parley::TextBrush;
 use crate::{TextAction, TextActionResolver};
 
 pub enum GeneratedTextInputEvent {

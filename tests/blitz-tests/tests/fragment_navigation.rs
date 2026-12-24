@@ -346,12 +346,12 @@ fn an_out_of_range_offset_survives_resolve_until_the_scroll_range_changes() {
     let scroller = doc.query_selector("#scroller").unwrap().unwrap();
     // An embedder's elastic overscroll writes past the top edge.
     doc.get_node_mut(scroller).unwrap().scroll_offset_mut().y = -40.0;
-    doc.resolve(0.0);
-    doc.resolve(0.0);
+    doc.resolve_at_frame_time();
+    doc.resolve_at_frame_time();
     assert_eq!(doc.get_node(scroller).unwrap().scroll_offset().y, -40.0);
 
     doc.set_viewport(Viewport::new(800, 400, 1.0, ColorScheme::Light));
-    doc.resolve(0.0);
+    doc.resolve_at_frame_time();
     assert_eq!(doc.get_node(scroller).unwrap().scroll_offset().y, 0.0);
 }
 
@@ -363,12 +363,12 @@ fn an_out_of_range_viewport_offset_survives_resolve_until_the_scroll_range_chang
         x: 0.0,
         y: max + 50.0,
     });
-    doc.resolve(0.0);
-    doc.resolve(0.0);
+    doc.resolve_at_frame_time();
+    doc.resolve_at_frame_time();
     assert_eq!(doc.viewport_scroll().y, max + 50.0);
 
     doc.set_viewport(Viewport::new(800, 400, 1.0, ColorScheme::Light));
-    doc.resolve(0.0);
+    doc.resolve_at_frame_time();
     assert_eq!(doc.viewport_scroll().y, 1000.0 - 400.0);
 }
 
