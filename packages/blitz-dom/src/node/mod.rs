@@ -14,7 +14,9 @@ mod surrounding_text;
 mod svg;
 mod text;
 
-pub use crate::text::parley::{INLINE_BOX_CHAR, TextBrush, TextLayout, TextOffsetMap};
+pub use crate::text::parley::{
+    INLINE_BOX_CHAR, TextBrush, TextLayout, TextOffsetMap, TextOverflowCut, TextOverflowMarker,
+};
 pub(crate) use crate::text::parley::{InlineLayoutBox, InlineLayoutBoxKind};
 pub use attributes::{Attribute, Attributes};
 #[cfg(feature = "custom-widget")]
@@ -34,4 +36,4 @@ pub use stylo_data::ComputedStyleRef;
 pub use surrounding_text::{SURROUNDING_TEXT_MAX_BYTES, SurroundingText};
 #[cfg(feature = "svg")]
 pub use svg::{SvgImageData, SvgIntrinsicDimensions};
-pub use text::{GeneratedTextInputEvent, TextInputData, TextOverflowCut, TextOverflowMarker};
+pub use text::{GeneratedTextInputEvent, TextInputData};

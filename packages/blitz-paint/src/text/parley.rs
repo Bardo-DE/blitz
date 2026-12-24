@@ -602,7 +602,8 @@ mod tests {
         doc.resolve_at_time_origin();
 
         let mut scene = Scene::new();
-        crate::paint_scene(&mut scene, &mut doc, 2.0, 800, 600, 0, 0);
+        // The viewport is already at 2x; no visual zoom on top of it.
+        crate::paint_scene(&mut scene, &mut doc, 1.0, 800, 600, 0, 0);
         let runs = scene
             .commands
             .iter()
