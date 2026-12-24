@@ -25,7 +25,9 @@ use stylo_taffy::StyleFlags;
 use crate::layout::LayoutPassState;
 use crate::layout::resolve_calc_value;
 use crate::node::InlineLayoutBoxKind;
-use crate::text::parley::stylo_to_parley;
+use crate::text::parley::{InlineBoxRole, stylo_to_parley};
+
+use super::{edge_is_left, place_tab_stops};
 
 /// Subtract a child's margins from the definite axes of the available space it is laid out in.
 /// Taffy's convention is that the parent subtracts a child's margins from the available space
@@ -363,6 +365,33 @@ impl LayoutPassState<'_> {
         StyleFlags::empty()
     }
 
+    /// The width, in CSS pixels, of the margin, border and padding at the start or end edge
+    /// of the inline element `node_id`.
+    fn inline_edge_width(&self, node_id: NodeId, start: bool, parent_width: Option<f32>) -> f32 {
+        let node = &self.nodes[node_id];
+        let Some(is_left) = node
+            .primary_styles()
+            .map(|styles| edge_is_left(&styles, start))
+        else {
+            return 0.0;
+        };
+        let style = self.child_layout_style(node);
+        let margin = style
+            .margin()
+            .resolve_or_zero(parent_width, resolve_calc_value);
+        let border = style
+            .border()
+            .resolve_or_zero(parent_width, resolve_calc_value);
+        let padding = style
+            .padding()
+            .resolve_or_zero(parent_width, resolve_calc_value);
+        if is_left {
+            margin.left + border.left + padding.left
+        } else {
+            margin.right + border.right + padding.right
+        }
+    }
+
     fn compute_inline_layout_inner(
         &mut self,
         node_id: NodeId,
@@ -544,9 +573,11 @@ impl LayoutPassState<'_> {
         // lines, so they only need to save and restore inline-box metrics; vertical/both
         // measures snapshot the full layout. Before the first layout pass there are no
         // lines to preserve.
+        // Placing tab stops breaks lines, even to measure widths.
+        let has_tabs = !inline_layout.tabs.is_empty();
         let needs_restore = !perform_layout && !inline_layout.layout.is_empty();
-        let saved_layout =
-            (needs_restore && !horizontal_measure).then(|| inline_layout.layout.clone());
+        let saved_layout = (needs_restore && (!horizontal_measure || has_tabs))
+            .then(|| inline_layout.layout.clone());
         let saved_inline_boxes: SmallVec<[InlineBoxMetrics; 4]> =
             if needs_restore && horizontal_measure && inline_box_count > 0 {
                 inline_layout
@@ -563,6 +594,17 @@ impl LayoutPassState<'_> {
             };
         for index in 0..inline_box_count {
             inline_layout.layout.edit_inline_box(index, |ibox| {
+                match InlineBoxRole::of(ibox.id) {
+                    InlineBoxRole::Edge { node_id, start } => {
+                        let width =
+                            self.inline_edge_width(node_id, start, child_inputs.parent_size.width);
+                        ibox.width = width * scale;
+                        return;
+                    }
+                    // Set once the other boxes have their widths.
+                    InlineBoxRole::Tab(_) => return,
+                    InlineBoxRole::Atomic(_) => {}
+                }
                 let style = self.child_layout_style(&self.nodes[NodeId::from_u64(ibox.id)]);
                 let margin = style
                     .margin()
@@ -646,6 +688,9 @@ impl LayoutPassState<'_> {
             text_indent.length.resolve(CSSPixelLength::new(0.0)).px() * scale,
             indent_options,
         );
+        if has_tabs {
+            place_tab_stops(&mut inline_layout.layout, &inline_layout.tabs);
+        }
 
         let pbw = container_pb.horizontal_components().sum();
         let width = known_dimensions
@@ -781,6 +826,9 @@ impl LayoutPassState<'_> {
 
         if horizontal_measure {
             // Restore the pre-measure inline-box metrics and put the layout back
+            if let Some(saved) = saved_layout {
+                inline_layout.layout = saved;
+            }
             for (index, saved) in saved_inline_boxes.into_iter().enumerate() {
                 inline_layout.layout.edit_inline_box(index, |ibox| {
                     ibox.width = saved.width;
@@ -817,6 +865,9 @@ impl LayoutPassState<'_> {
         inline_layout
             .layout
             .set_text_indent(resolved_text_indent * scale, indent_options);
+        if has_tabs {
+            place_tab_stops(&mut inline_layout.layout, &inline_layout.tabs);
+        }
 
         // Content sized to fit exactly (e.g. shrink-to-fit) can end up a few ulps wider than
         // `width`: the width goes through round trips in CSS px, and the line breaker sums
@@ -1149,7 +1200,9 @@ impl LayoutPassState<'_> {
             let lines = has_inline_boxes.then(|| inline_layout.layout.lines());
             for line in lines.into_iter().flatten() {
                 for item in line.items() {
-                    if let parley::layout::PositionedLayoutItem::InlineBox(ibox) = item {
+                    if let parley::layout::PositionedLayoutItem::InlineBox(ibox) = item
+                        && matches!(InlineBoxRole::of(ibox.id), InlineBoxRole::Atomic(_))
+                    {
                         let node = &self.nodes[NodeId::from_u64(ibox.id)];
                         let style = self.child_layout_style(node);
                         let padding = style
@@ -1236,6 +1289,10 @@ impl LayoutPassState<'_> {
             // for their position in the text. Floats have already been placed during line breaking.
             let mut preceding_inline_index = None;
             for (order, inline_box) in inline_layout.boxes.iter().enumerate() {
+                // An element's edges are not a box of any node.
+                if matches!(inline_box.kind, InlineLayoutBoxKind::Edge { .. }) {
+                    continue;
+                }
                 span_cb_flags |= self.inline_span_cb_flags(node_id, inline_box.node_id);
                 if inline_box.kind == InlineLayoutBoxKind::Inline {
                     preceding_inline_index = Some(inline_box.text_index);

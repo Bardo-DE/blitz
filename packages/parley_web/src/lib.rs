@@ -24,12 +24,14 @@
 mod builder;
 mod collapse;
 mod editor;
+mod marks;
 mod offset_map;
 mod text_transform;
 
 pub use builder::{InlineBuilder, InlineBuilderScratch};
 pub use collapse::TextChange;
 pub use editor::{TextEditor, TextEditorDriver};
+pub use marks::{END_EDGE_BREAK_MARK, END_EDGE_MARK, START_EDGE_MARK, TAB_MARK, is_box_mark};
 pub use offset_map::{Affinity, TextOffsetMap};
 pub use text_transform::{
     CaseTransform, TextCase, TextTransform, TextTransformer, full_size_kana, full_width,

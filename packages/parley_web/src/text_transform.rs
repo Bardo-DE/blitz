@@ -23,6 +23,7 @@ use writeable::Writeable;
 
 use crate::TextChange;
 use crate::collapse::is_collapsible;
+use crate::{INLINE_BOX_CHAR, is_box_mark};
 
 #[cfg(feature = "text-transform-icu")]
 const CASE_MAPPER: CaseMapperBorrowed<'static> = CaseMapper::new();
@@ -32,6 +33,18 @@ const WORD_SEGMENTER: WordSegmenterBorrowed<'static> =
     WordSegmenter::new_for_non_complex_scripts(WordBreakInvariantOptions::default());
 const GENERAL_CATEGORY: CodePointMapDataBorrowed<'static, GeneralCategory> =
     CodePointMapData::<GeneralCategory>::new();
+
+/// `text` without its box marks and the box characters they mark.
+fn strip_marked_boxes(text: &str) -> String {
+    let mut after_mark = false;
+    text.chars()
+        .filter(|&c| {
+            let skip = is_box_mark(c) || (after_mark && c == INLINE_BOX_CHAR);
+            after_mark = is_box_mark(c);
+            !skip
+        })
+        .collect()
+}
 
 /// The maximum number of bytes of preceding text kept as context for finding word boundaries.
 const MAX_CONTEXT_LEN: usize = 32;
@@ -253,6 +266,14 @@ impl TextTransformer {
                         preceding.len().saturating_sub(MAX_CONTEXT_LEN),
                     );
                     &preceding[start..]
+                };
+                // The boxes of edges and tabs aren't content, so words run through them.
+                let without_marks;
+                let context = if context.contains(is_box_mark) {
+                    without_marks = strip_marked_boxes(context);
+                    &without_marks
+                } else {
+                    context
                 };
                 capitalize(
                     context,

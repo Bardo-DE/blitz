@@ -7,6 +7,9 @@ use blitz_traits::events::{
     BlitzPointerEvent, BlitzPointerId, BlitzScrollEvent, DomEventData, HitResult, PointerCoords,
 };
 use blitz_traits::node_id::NodeId;
+
+use crate::layout::inline::inline_edges;
+use crate::text::parley::InlineBoxRole;
 use blitz_traits::shell::ShellProvider;
 use keyboard_types::Modifiers;
 use kurbo::{Affine, Rect as KurboRect};
@@ -1730,12 +1733,43 @@ impl Node {
                 let scale = layout.scale();
                 let y = y - ild.block_offset;
 
-                if !clips_point
-                    && let Some((cluster, _side)) =
-                        Cluster::from_point_exact(layout, x * scale, y * scale)
-                {
-                    let node_id = cluster.style().brush.id;
-                    if let Some(text_node) = self.tree().get(node_id)
+                if !clips_point {
+                    let (px, py) = (x * scale, y * scale);
+                    let text_node = Cluster::from_point_exact(layout, px, py)
+                        .filter(|(cluster, _)| !ild.is_edge_box_char(cluster.text_range().start))
+                        .map(|(cluster, _)| cluster.style().brush.id);
+                    // The innermost element whose box, padding included, is at the point.
+                    let boxed = self
+                        .inline_box_fragments()
+                        .into_iter()
+                        .rev()
+                        .find(|fragment| {
+                            let rect = fragment.rect;
+                            px >= rect.left
+                                && px <= rect.right
+                                && py >= rect.top
+                                && py <= rect.bottom
+                        })
+                        .map(|fragment| fragment.node_id);
+                    // Text inside that element is more specific than its box.
+                    let is_inside = |mut id: NodeId, ancestor: NodeId| loop {
+                        if id == ancestor {
+                            break true;
+                        }
+                        match self.tree().get(id).and_then(|node| node.parent) {
+                            Some(parent) => id = parent,
+                            None => break false,
+                        }
+                    };
+                    let (node_id, is_text) = match (text_node, boxed) {
+                        (Some(text), Some(boxed)) if !is_inside(text, boxed) => {
+                            (Some(boxed), false)
+                        }
+                        (Some(text), _) => (Some(text), true),
+                        (None, boxed) => (boxed, false),
+                    };
+                    if let Some(node_id) = node_id
+                        && let Some(text_node) = self.tree().get(node_id)
                         && !text_node.primary_styles().is_some_and(|style| {
                             style.clone_pointer_events() == PointerEvents::None
                         })
@@ -1744,7 +1778,7 @@ impl Node {
                             node_id,
                             x,
                             y,
-                            is_text: true,
+                            is_text,
                         });
                     }
                 }
@@ -1833,6 +1867,15 @@ impl Node {
             let display = styles.clone_display();
             display.outside() == DisplayOutside::Inline && display.inside() == DisplayInside::Flow
         })
+    }
+
+    /// Whether this node is a non-atomic inline element with margin, border, padding or
+    /// rounded corners, which is painted and measured as a box on each of its lines.
+    pub fn is_boxed_inline(&self) -> bool {
+        self.is_non_atomic_inline()
+            && self
+                .primary_styles()
+                .is_some_and(|styles| inline_edges(&styles).boxed)
     }
 
     /// The node whose box this node's `Layout.location` is relative to: the
@@ -1947,8 +1990,26 @@ impl Node {
             });
         }
 
+        let to_css = move |rect: taffy::Rect<f32>| taffy::Rect {
+            left: origin_x + rect.left / scale,
+            top: origin_y + rect.top / scale,
+            right: origin_x + rect.right / scale,
+            bottom: origin_y + rect.bottom / scale,
+        };
+
+        // An element with edges has its border boxes, as painted.
+        if self.is_boxed_inline() {
+            let fragments: Vec<_> = inline_root
+                .inline_box_fragments()
+                .into_iter()
+                .filter(|fragment| fragment.node_id == self.id)
+                .map(|fragment| to_css(fragment.rect))
+                .collect();
+            return Some(fragments.into_iter());
+        }
+
         // One rect per line box: the union of all of the target's fragments on that line
-        Some(layout.lines().filter_map(move |line| {
+        let fragments = layout.lines().filter_map(move |line| {
             let line_metrics = line.metrics();
             let mut line_rect: Option<taffy::Rect<f32>> = None;
 
@@ -1970,29 +2031,32 @@ impl Node {
                         union(&mut line_rect, x0, y0, x1, y1);
                     }
                     PositionedLayoutItem::InlineBox(inline_box) => {
-                        if !is_in_target(NodeId::from_u64(inline_box.id)) {
+                        // A descendant's edges and tabs span the line box, as its text does.
+                        let (id, block) = match InlineBoxRole::of(inline_box.id) {
+                            InlineBoxRole::Atomic(id) => (Some(id), None),
+                            InlineBoxRole::Edge { node_id, .. } => (
+                                Some(node_id),
+                                Some((line_metrics.block_min_coord, line_metrics.block_max_coord)),
+                            ),
+                            InlineBoxRole::Tab(tab) => (
+                                inline_layout.tabs.get(tab).map(|tab| tab.node_id),
+                                Some((line_metrics.block_min_coord, line_metrics.block_max_coord)),
+                            ),
+                        };
+                        if !id.is_some_and(&is_in_target) {
                             continue;
                         }
                         let x0 = inline_box.x;
-                        let y0 = inline_box.y;
-                        union(
-                            &mut line_rect,
-                            x0,
-                            y0,
-                            x0 + inline_box.width,
-                            y0 + inline_box.height,
-                        );
+                        let (y0, y1) =
+                            block.unwrap_or((inline_box.y, inline_box.y + inline_box.height));
+                        union(&mut line_rect, x0, y0, x0 + inline_box.width, y1);
                     }
                 }
             }
 
-            line_rect.map(|rect| taffy::Rect {
-                left: origin_x + rect.left / scale,
-                top: origin_y + rect.top / scale,
-                right: origin_x + rect.right / scale,
-                bottom: origin_y + rect.bottom / scale,
-            })
-        }))
+            line_rect.map(to_css)
+        });
+        Some(fragments.collect::<Vec<_>>().into_iter())
     }
 
     /// CSSOM View's `offsetLeft`/`offsetTop`: the offset of this node's border box from the

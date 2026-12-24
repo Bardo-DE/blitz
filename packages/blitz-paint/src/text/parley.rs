@@ -2,7 +2,7 @@ use anyrender::{AntiAliasing, GlyphPixelSnap, PaintScene};
 use blitz_dom::CopyStyleGetters;
 use blitz_dom::{
     BaseDocument, NodeId,
-    node::{TextBrush, TextOverflowMarker},
+    node::{TextBrush, TextLayout, TextOverflowMarker},
 };
 use kurbo::{Affine, Rect};
 use parley::{Affinity, Cursor, GlyphRun, Layout, Line, PositionedLayoutItem, Selection};
@@ -25,26 +25,59 @@ use crate::{FONT_EMBOLDEN_ENABLED, SELECTION_COLOR};
 /// background sits behind the text.
 ///
 /// The inline root's own background is painted separately (as a normal block box), so
-/// runs belonging to the root are skipped to avoid drawing it twice.
-pub(crate) fn draw_inline_backgrounds<'a>(
+/// runs belonging to the root are skipped to avoid drawing it twice. Elements with margin,
+/// border, padding or rounded corners are skipped too: they are painted as boxes.
+pub(crate) fn draw_inline_backgrounds(
     scene: &mut impl PaintScene,
-    lines: impl Iterator<Item = Line<'a, TextBrush>>,
+    text_layout: &TextLayout,
     doc: &BaseDocument,
     transform: Affine,
     inline_root_id: NodeId,
 ) {
-    for line in lines {
+    for line in text_layout.layout.lines() {
         for item in line.items() {
-            let PositionedLayoutItem::GlyphRun(glyph_run) = item else {
-                continue;
+            let (node_id, x, w, y0, y1) = match item {
+                PositionedLayoutItem::GlyphRun(glyph_run) => {
+                    let metrics = glyph_run.run().font_metrics();
+                    let baseline = glyph_run.baseline() as f64;
+                    (
+                        glyph_run.style().brush.id,
+                        glyph_run.offset() as f64,
+                        glyph_run.advance() as f64,
+                        baseline - metrics.ascent as f64,
+                        baseline + metrics.descent as f64,
+                    )
+                }
+                // A tab's advance is a box, which its element's background runs under.
+                PositionedLayoutItem::InlineBox(ibox) => {
+                    let Some(parent) = text_layout
+                        .tab_node(ibox.id)
+                        .and_then(|id| doc.get_node(id))
+                        .and_then(|node| node.parent)
+                    else {
+                        continue;
+                    };
+                    let metrics = line.metrics();
+                    (
+                        parent,
+                        ibox.x as f64,
+                        ibox.width as f64,
+                        metrics.content_block_min_coord as f64,
+                        metrics.content_block_max_coord as f64,
+                    )
+                }
             };
-
-            let node_id = glyph_run.style().brush.id;
             if node_id == inline_root_id {
                 continue;
             }
 
-            let Some(styles) = doc.get_node(node_id).and_then(|node| node.primary_styles()) else {
+            let Some(node) = doc.get_node(node_id) else {
+                continue;
+            };
+            if node.is_boxed_inline() {
+                continue;
+            }
+            let Some(styles) = node.primary_styles() else {
                 continue;
             };
 
@@ -58,12 +91,6 @@ pub(crate) fn draw_inline_backgrounds<'a>(
                 continue;
             }
 
-            let metrics = glyph_run.run().font_metrics();
-            let x = glyph_run.offset() as f64;
-            let w = glyph_run.advance() as f64;
-            let baseline = glyph_run.baseline() as f64;
-            let y0 = baseline - metrics.ascent as f64;
-            let y1 = baseline + metrics.descent as f64;
             let rect = Rect::new(x, y0, x + w, y1);
 
             scene.fill(
@@ -97,6 +124,32 @@ pub(crate) struct DrawTextContext {
     deco_boxes: Vec<LineDecoration>,
     run_records: Vec<RunRecord>,
     win_ascent_ratios: WinAscentCache,
+    /// Where the tabs of the text being drawn start, when their glyphs are in the layout (a
+    /// text input's): those glyphs are not drawn.
+    tab_origins: Vec<(f32, f32)>,
+}
+
+impl DrawTextContext {
+    /// Records where the tabs of `text`, laid out as `layout`, start, so that the next
+    /// [`stroke_text`] leaves their missing-glyph boxes out. An empty `text` records none.
+    pub(crate) fn hide_tabs(&mut self, layout: &Layout<TextBrush>, text: &str) {
+        self.tab_origins.clear();
+        if !text.contains('\t') {
+            return;
+        }
+        for line in layout.lines() {
+            let baseline = line.metrics().baseline;
+            for run in line.runs() {
+                for cluster in run.visual_clusters() {
+                    if text.get(cluster.text_range()) == Some("\t")
+                        && let Some(x) = cluster.visual_offset()
+                    {
+                        self.tab_origins.push((x, baseline));
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -130,6 +183,7 @@ pub(crate) fn stroke_text<'a>(
         deco_boxes,
         run_records,
         win_ascent_ratios,
+        tab_origins,
     } = context;
     stack.clear();
     path_scratch.clear();
@@ -221,8 +275,9 @@ pub(crate) fn stroke_text<'a>(
                 shadows,
                 glyphs,
             });
-            // Nothing of this run is drawn, so it has no decoration either.
-            if glyphs == 0 {
+            // Nothing of this run is drawn, so it has no decoration either. A run at size
+            // zero (a tab) has no metrics to size one by.
+            if glyphs == 0 || font_size <= 0.0 {
                 continue;
             }
 
@@ -312,13 +367,14 @@ pub(crate) fn stroke_text<'a>(
 
         // Pass 3: the glyphs themselves.
         for (glyph_run, record) in glyph_runs(&line).zip(run_records.iter()) {
-            draw_glyph_run(
+            draw_glyph_run_except(
                 scene,
                 &glyph_run,
                 record.fill_color,
                 transform,
                 hint,
                 record.glyphs,
+                tab_origins,
             );
         }
 
@@ -412,6 +468,19 @@ pub(crate) fn draw_glyph_run(
     hint: bool,
     max_glyphs: usize,
 ) {
+    draw_glyph_run_except(scene, glyph_run, color, transform, hint, max_glyphs, &[]);
+}
+
+/// [`draw_glyph_run`], leaving out the glyphs whose origin is one of `skip`.
+fn draw_glyph_run_except(
+    scene: &mut impl PaintScene,
+    glyph_run: &GlyphRun<'_, TextBrush>,
+    color: Color,
+    transform: Affine,
+    hint: bool,
+    max_glyphs: usize,
+    skip: &[(f32, f32)],
+) {
     let run = glyph_run.run();
     let font_size = run.font_size();
     // Zero-size text is invisible, but hinting can give its glyphs ink. Fully
@@ -453,6 +522,11 @@ pub(crate) fn draw_glyph_run(
         glyph_run
             .positioned_glyphs()
             .take(max_glyphs)
+            .filter(|glyph| {
+                !skip
+                    .iter()
+                    .any(|&(x, y)| (glyph.x - x).abs() < 0.5 && (glyph.y - y).abs() < 0.5)
+            })
             .map(|glyph| anyrender::Glyph {
                 id: glyph.id as _,
                 x: glyph.x,

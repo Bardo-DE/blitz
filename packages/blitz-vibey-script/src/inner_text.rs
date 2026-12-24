@@ -219,11 +219,12 @@ impl InnerTextCollector {
                     while let Some((_, id)) = boxes.next_if(|(index, _)| *index <= range.start) {
                         self.visit_inline_box(root, id, filter);
                     }
-                    if range.start >= marker_len
-                        && !layout.is_inline_box_char(range.start)
-                        && include(&cluster.style().brush)
-                    {
-                        self.push_str(&text[range]);
+                    if range.start >= marker_len && include(&cluster.style().brush) {
+                        for (offset, c) in text[range.clone()].char_indices() {
+                            if !layout.is_inline_box_char(range.start + offset) {
+                                self.push_str(c.encode_utf8(&mut [0; 4]));
+                            }
+                        }
                     }
                 }
             }

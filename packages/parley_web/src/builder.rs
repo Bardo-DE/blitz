@@ -7,6 +7,7 @@ use parley::{
 };
 
 use crate::collapse::{Collapser, SpanStyle, WhiteSpace};
+use crate::marks::box_line_breaks;
 use crate::{CaseTransform, TextOffsetMap, TextTransformer};
 
 /// Buffers an [`InlineBuilder`] reuses between inline formatting contexts. Keep one around and
@@ -190,6 +191,44 @@ impl<'a, B: Brush> InlineBuilder<'a, B> {
         index
     }
 
+    /// Pushes the box that takes up the start edge (margin, border and padding) of the
+    /// current span, and returns its byte offset in the layout text. The caller sets its
+    /// width. No line break is allowed between it and the content after it.
+    pub fn push_start_edge_box(&mut self, inline_box: InlineBox) -> usize {
+        let style = self.current_style();
+        self.collapser
+            .push_start_edge(&mut self.runs, style, inline_box)
+    }
+
+    /// Like [`push_start_edge_box`](Self::push_start_edge_box), for the end edge of the
+    /// current span: push it just before [`pop_span`](Self::pop_span).
+    ///
+    /// # Panics
+    ///
+    /// Panics if the current span is the root span.
+    pub fn push_end_edge_box(&mut self, inline_box: InlineBox) -> usize {
+        let style = self.current_style();
+        let parent = &self.scratch.spans[self.scratch.spans.len() - 2];
+        let parent = SpanStyle {
+            style: parent.style,
+            parent: parent.parent_style,
+        };
+        self.collapser
+            .push_end_edge(&mut self.runs, style, parent, inline_box)
+    }
+
+    /// Follows every preserved tab pushed from now on with a zero-width box, whose width the
+    /// caller sets to the tab's advance. The tab itself is shaped to nothing. The boxes' ids
+    /// count up from `first_id`.
+    pub fn set_tab_box_ids(&mut self, first_id: u64) {
+        self.collapser.tab_box_id = Some(first_id);
+    }
+
+    /// The node of each tab box and the box's byte offset in the layout text, in order.
+    pub fn take_tab_boxes(&mut self) -> Vec<(u64, usize)> {
+        std::mem::take(&mut self.collapser.tabs)
+    }
+
     /// Pushes a floated box for `node`, with its `index` set to its byte offset in the layout
     /// text, and returns that offset. It takes up no text and doesn't end a collapsible run.
     pub fn push_floated_box(&mut self, node: u64, floated_box: FloatedBox) -> usize {
@@ -247,7 +286,10 @@ impl<'a, B: Brush> InlineBuilder<'a, B> {
 
     /// Drops any white space at the end of the text, builds `layout`, and returns the layout
     /// text and its offset map.
-    pub fn build_into(self, layout: &mut Layout<B>) -> (String, TextOffsetMap) {
+    pub fn build_into(mut self, layout: &mut Layout<B>) -> (String, TextOffsetMap) {
+        if self.collapser.has_marks {
+            self.runs.set_line_break_override(Some(&box_line_breaks));
+        }
         let (text, map) = self.collapser.finish();
         self.runs.build_into(layout, &text);
         (text, map)

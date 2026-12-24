@@ -1,5 +1,6 @@
 use blitz_traits::node_id::NodeId;
 use parley::ContentWidths;
+use parley_web::{START_EDGE_MARK, is_box_mark};
 
 use super::TextBrush;
 
@@ -8,6 +9,61 @@ pub(crate) enum InlineLayoutBoxKind {
     Inline,
     Floated,
     Absolute,
+    /// The margin, border and padding at the start or end edge of a non-atomic inline
+    /// element, which `node_id` is. It is an in-flow box to Parley, but no node's layout box.
+    Edge {
+        start: bool,
+    },
+}
+
+/// The box after a preserved tab, which advances it to its tab stop.
+#[derive(Clone, Copy)]
+pub(crate) struct InlineTab {
+    /// The text node the tab is in.
+    pub node_id: NodeId,
+    /// The byte index in the layout text of the box's U+FFFC.
+    pub text_index: usize,
+    /// The distance between tab stops, in layout pixels.
+    pub interval: f32,
+}
+
+// Parley's box ids are node ids for atomic boxes. These bits, far above any node id's
+// version, mark the other boxes.
+const START_EDGE_ID: u64 = 1 << 63;
+const END_EDGE_ID: u64 = 1 << 62;
+pub(crate) const TAB_ID: u64 = START_EDGE_ID | END_EDGE_ID;
+
+/// What a Parley inline box stands for.
+#[derive(Clone, Copy)]
+pub(crate) enum InlineBoxRole {
+    /// The atomic inline with this node id.
+    Atomic(NodeId),
+    /// The start or end edge of the inline element `node_id`.
+    Edge { node_id: NodeId, start: bool },
+    /// The advance of the tab at this index of [`TextLayout::tabs`].
+    Tab(usize),
+}
+
+impl InlineBoxRole {
+    pub(crate) fn of(id: u64) -> Self {
+        let node_id = NodeId::from_u64(id & !TAB_ID);
+        match id & TAB_ID {
+            0 => Self::Atomic(node_id),
+            START_EDGE_ID => Self::Edge {
+                node_id,
+                start: true,
+            },
+            END_EDGE_ID => Self::Edge {
+                node_id,
+                start: false,
+            },
+            _ => Self::Tab((id & !TAB_ID) as usize),
+        }
+    }
+
+    pub(crate) fn edge_id(node_id: NodeId, start: bool) -> u64 {
+        node_id.as_u64() | if start { START_EDGE_ID } else { END_EDGE_ID }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -23,6 +79,8 @@ pub struct TextLayout {
     pub content_widths: Option<ContentWidths>,
     pub layout: parley::layout::Layout<TextBrush>,
     pub(crate) boxes: Vec<InlineLayoutBox>,
+    /// The preserved tabs, in text order.
+    pub(crate) tabs: Vec<InlineTab>,
     /// Block-axis offset (in CSS px) of the line boxes from the top of the container's content
     /// box, as applied by `align-content`.
     pub block_offset: f32,
@@ -77,16 +135,58 @@ impl TextLayout {
             .get_or_insert_with(|| self.layout.calculate_content_widths())
     }
 
-    /// Whether `byte_index` of `text` is the U+FFFC character that stands in for an in-flow
-    /// inline box.
+    /// Whether the character at `byte_index` of `text` stands for a box rather than being part
+    /// of the document's text: the U+FFFC of an in-flow box (an atomic inline, the edge of an
+    /// inline element, or the advance of a tab), or the mark before the last two.
     pub fn is_inline_box_char(&self, byte_index: usize) -> bool {
-        self.text
+        let Some(c) = self
+            .text
             .get(byte_index..)
-            .is_some_and(|rest| rest.starts_with(INLINE_BOX_CHAR))
-            && self
-                .boxes
-                .iter()
-                .any(|b| b.text_index == byte_index && b.kind == InlineLayoutBoxKind::Inline)
+            .and_then(|rest| rest.chars().next())
+        else {
+            return false;
+        };
+        let box_index = match c {
+            INLINE_BOX_CHAR => byte_index,
+            c if is_box_mark(c) => byte_index + c.len_utf8(),
+            _ => return false,
+        };
+        self.tabs
+            .binary_search_by_key(&box_index, |tab| tab.text_index)
+            .is_ok()
+            || self.boxes.iter().any(|b| {
+                b.text_index == box_index
+                    && matches!(
+                        b.kind,
+                        InlineLayoutBoxKind::Inline | InlineLayoutBoxKind::Edge { .. }
+                    )
+            })
+    }
+
+    /// Whether the character at `byte_index` of `text` is the U+FFFC or the mark of the box
+    /// for an inline element's edge.
+    pub(crate) fn is_edge_box_char(&self, byte_index: usize) -> bool {
+        self.boxes.iter().any(|b| {
+            matches!(b.kind, InlineLayoutBoxKind::Edge { .. })
+                && (b.text_index == byte_index
+                    || (byte_index < b.text_index
+                        && b.text_index - byte_index == START_EDGE_MARK.len_utf8()))
+        })
+    }
+
+    /// Whether any inline element has edge boxes in this layout.
+    pub(crate) fn has_inline_edges(&self) -> bool {
+        self.boxes
+            .iter()
+            .any(|b| matches!(b.kind, InlineLayoutBoxKind::Edge { .. }))
+    }
+
+    /// The text node of the tab whose box has the Parley id `id`, if it is a tab's box.
+    pub fn tab_node(&self, id: u64) -> Option<NodeId> {
+        match InlineBoxRole::of(id) {
+            InlineBoxRole::Tab(index) => self.tabs.get(index).map(|tab| tab.node_id),
+            _ => None,
+        }
     }
 
     /// The byte index in `text` of the U+FFFC character that stands in for `node_id`, if it is
@@ -98,9 +198,13 @@ impl TextLayout {
             .map(|b| b.text_index)
     }
 
-    /// The byte index and node id of each box in document order.
+    /// The byte index and node id of each box that is a node's own (atomic, floated or
+    /// absolutely positioned), in document order.
     pub fn boxes_in_document_order(&self) -> impl Iterator<Item = (usize, NodeId)> + '_ {
-        self.boxes.iter().map(|b| (b.text_index, b.node_id))
+        self.boxes
+            .iter()
+            .filter(|b| !matches!(b.kind, InlineLayoutBoxKind::Edge { .. }))
+            .map(|b| (b.text_index, b.node_id))
     }
 }
 

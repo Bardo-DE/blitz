@@ -3,8 +3,10 @@ use markup5ever::local_name;
 use parley::{FloatedBox, FontContext, InlineBox, LayoutContext, WhiteSpaceCollapse};
 use style::{
     computed_values::position::T as PositionProperty,
+    properties::ComputedValues,
     values::{
         computed::{Display, Float},
+        generics::length::LengthOrNumber,
         specified::box_::{DisplayInside, DisplayOutside},
     },
 };
@@ -12,13 +14,14 @@ use stylo_taffy::CopyStyleGetters;
 
 use crate::{
     NodeData,
+    layout::inline::inline_edges,
     layout::list::BULLET_FONT_FAMILY,
     layout::replaced::is_inline_box_element,
     node::{
         InlineLayoutBox, InlineLayoutBoxKind, ListItemLayout, ListItemLayoutPosition, Marker,
         TextBrush, TextLayout,
     },
-    text::parley::stylo_to_parley,
+    text::parley::{InlineBoxRole, InlineTab, TAB_ID, stylo_to_parley},
 };
 use parley_web::{CaseTransform, InlineBuilder, InlineBuilderScratch};
 
@@ -100,12 +103,66 @@ pub(crate) fn build_inline_layout_into(
     let boxes = &mut text_layout.boxes;
     boxes.clear();
 
+    builder.set_tab_box_ids(TAB_ID);
     build_inline_children(&mut builder, boxes, nodes, root_node);
+    let tab_boxes = builder.take_tab_boxes();
 
     let (text, offset_map) = builder.build_into(&mut text_layout.layout);
     text_layout.text = text;
     text_layout.offset_map = offset_map;
+
+    // Every tab of a text node has the same stops.
+    text_layout.tabs.clear();
+    let mut last_interval: Option<(u64, f32)> = None;
+    for (node, text_index) in tab_boxes {
+        let interval = match last_interval {
+            Some((last, interval)) if last == node => interval,
+            _ => {
+                let node_id = NodeId::from_u64(node);
+                let styled = nodes[node_id]
+                    .primary_styles()
+                    .map(|styles| (node_id, styles))
+                    .or_else(|| {
+                        let parent = nodes[node_id].parent?;
+                        Some((parent, nodes[parent].primary_styles()?))
+                    });
+                styled.map_or(0.0, |(id, styles)| {
+                    tab_interval(layout_ctx, font_ctx, scale, id, &styles)
+                })
+            }
+        };
+        last_interval = Some((node, interval));
+        text_layout.tabs.push(InlineTab {
+            node_id: NodeId::from_u64(node),
+            text_index,
+            interval,
+        });
+    }
     return;
+
+    /// The distance between the tab stops of text styled `styles`, in layout pixels.
+    fn tab_interval(
+        layout_ctx: &mut LayoutContext<TextBrush>,
+        font_ctx: &mut FontContext,
+        scale: f32,
+        span_id: NodeId,
+        styles: &ComputedValues,
+    ) -> f32 {
+        match styles.get_inherited_text().tab_size {
+            LengthOrNumber::Length(length) => length.0.px() * scale,
+            LengthOrNumber::Number(number) => {
+                // A number counts spaces, with their letter and word spacing.
+                let mut style = stylo_to_parley::style(span_id, styles);
+                style.white_space_collapse = WhiteSpaceCollapse::Preserve;
+                let mut builder = layout_ctx.tree_builder(font_ctx, scale, true, &style);
+                builder.push_text(" ");
+                let mut space = parley::Layout::<TextBrush>::new();
+                builder.build_into(&mut space);
+                space.break_all_lines(None);
+                number.0 * space.full_width()
+            }
+        }
+    }
 
     fn build_inline_children(
         builder: &mut Builder,
@@ -179,10 +236,15 @@ pub(crate) fn build_inline_layout_into(
                         if *tag_name == local_name!("br") {
                             // TODO: update span id for br spans
                             builder.push_line_break(node_id.as_u64());
-                        } else if node.before().is_some()
-                            || !node.children.is_empty()
-                            || node.after().is_some()
-                        {
+                        } else {
+                            let edges = style.map(|s| inline_edges(s)).unwrap_or_default();
+                            let has_content = node.before().is_some()
+                                || !node.children.is_empty()
+                                || node.after().is_some();
+                            // An empty element takes up a line only if it takes up width.
+                            if !has_content && !edges.horizontal {
+                                return;
+                            }
                             let style = style
                                 .map(|s| stylo_to_parley::style(node.id, s))
                                 .unwrap_or_else(|| parley::TextStyle {
@@ -190,7 +252,25 @@ pub(crate) fn build_inline_layout_into(
                                     ..Default::default()
                                 });
                             builder.push_span(style, text_transform);
+                            if edges.boxed {
+                                let text_index =
+                                    builder.push_start_edge_box(edge_box(node_id, true));
+                                boxes.push(InlineLayoutBox {
+                                    node_id,
+                                    text_index,
+                                    kind: InlineLayoutBoxKind::Edge { start: true },
+                                });
+                            }
                             build_inline_children(builder, boxes, nodes, node);
+                            if edges.boxed {
+                                let text_index =
+                                    builder.push_end_edge_box(edge_box(node_id, false));
+                                boxes.push(InlineLayoutBox {
+                                    node_id,
+                                    text_index,
+                                    kind: InlineLayoutBoxKind::Edge { start: false },
+                                });
+                            }
                             builder.pop_span();
                         }
                     }
@@ -240,6 +320,18 @@ pub(crate) fn build_inline_layout_into(
                 // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
             }
             NodeData::Document(_) => unreachable!(),
+        }
+    }
+
+    /// The box of an inline element's start or end edge, whose width layout sets.
+    fn edge_box(node_id: NodeId, start: bool) -> InlineBox {
+        InlineBox {
+            id: InlineBoxRole::edge_id(node_id, start),
+            index: 0,
+            width: 0.0,
+            height: 0.0,
+            baseline: None,
+            vertical_align: Default::default(),
         }
     }
 }

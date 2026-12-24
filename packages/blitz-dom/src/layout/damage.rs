@@ -4,6 +4,7 @@ use markup5ever::local_name;
 use stylo_taffy::CopyStyleGetters;
 
 use crate::document::PendingImage;
+use crate::layout::inline::inline_edges;
 use crate::net::ResourceHandler;
 use crate::node::NodeFlags;
 use crate::stylo::BlitzNode;
@@ -430,6 +431,7 @@ pub(crate) fn compute_layout_damage(old: &ComputedValues, new: &ComputedValues) 
                 || old_text.overflow_wrap != new_text.overflow_wrap
                 || old_text.letter_spacing != new_text.letter_spacing
                 || old_text.word_spacing != new_text.word_spacing
+                || old_text.tab_size != new_text.tab_size
                 || old_text.text_rendering != new_text.text_rendering)
     };
 
@@ -451,6 +453,17 @@ pub(crate) fn compute_layout_damage(old: &ComputedValues, new: &ComputedValues) 
             || old.get_border() != new.get_border())
     };
 
+    // Inline layout holds a box for each edge of an inline element that has any.
+    let inline_edges_need_recollect = || {
+        let display = new.get_box().display;
+        display.outside() == DisplayOutside::Inline
+            && display.inside() == DisplayInside::Flow
+            && (old.get_margin() != new.get_margin()
+                || old.get_padding() != new.get_padding()
+                || old.get_border() != new.get_border())
+            && inline_edges(old) != inline_edges(new)
+    };
+
     #[allow(
         clippy::if_same_then_else,
         reason = "these branches will soon be different"
@@ -458,6 +471,8 @@ pub(crate) fn compute_layout_damage(old: &ComputedValues, new: &ComputedValues) 
     if box_tree_needs_rebuild() {
         ALL_DAMAGE
     } else if text_shaping_needs_recollect() {
+        ALL_DAMAGE
+    } else if inline_edges_need_recollect() {
         ALL_DAMAGE
     } else if table_needs_rebuild() {
         ALL_DAMAGE

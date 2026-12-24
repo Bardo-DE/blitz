@@ -7,11 +7,12 @@
 use std::range::Range;
 
 use parley::{
-    Brush, CollapsedSpace, InlineBox, StyleProperty, StyleRunBuilder, TextStyle, TextWrapMode,
-    WhiteSpaceCollapse,
+    Brush, CollapsedSpace, InlineBox, LineHeight, StyleProperty, StyleRunBuilder, TextStyle,
+    TextWrapMode, WhiteSpaceCollapse,
 };
 
 use super::INLINE_BOX_CHAR;
+use super::marks::{END_EDGE_BREAK_MARK, END_EDGE_MARK, START_EDGE_MARK, TAB_MARK};
 use super::offset_map::{TextOffsetMap, TextOffsetMapBuilder, UnitKind};
 
 /// Whether `c` is a segment break (CSS Text §4.1.1).
@@ -113,6 +114,14 @@ pub(crate) struct Collapser {
     next_change: usize,
     /// The last style given a wrapping copy by [`Self::wrappable_style`], and that copy.
     wrappable_style: Option<(u16, u16)>,
+    /// Whether any marked box has been pushed (see [`super::marks`]).
+    pub(crate) has_marks: bool,
+    /// The id of the first tab box, if preserved tabs are to be followed by one.
+    pub(crate) tab_box_id: Option<u64>,
+    /// The node and box index of each tab box pushed, in order.
+    pub(crate) tabs: Vec<(u64, usize)>,
+    /// The last style given a zero-size copy for tabs, and that copy.
+    tab_style: Option<(u16, u16)>,
 }
 
 impl Collapser {
@@ -146,7 +155,7 @@ impl Collapser {
         self.map.begin_node(node);
         if !text.is_empty() {
             self.next_change = 0;
-            self.collapse(runs, style, text, changes, white_space);
+            self.collapse(runs, style, node, text, changes, white_space);
         }
         self.map.end_node(source.len(), self.text.len());
     }
@@ -204,6 +213,140 @@ impl Collapser {
         index
     }
 
+    /// Pushes the box for the start edge of an inline element whose span is `style`. It takes
+    /// no part in white space collapsing: a space after it collapses as if it weren't there.
+    pub(crate) fn push_start_edge(
+        &mut self,
+        runs: &mut StyleRunBuilder<'_, impl Brush>,
+        style: SpanStyle,
+        inline_box: InlineBox,
+    ) -> usize {
+        // A space collapsed before the element stays outside it.
+        let had_space = self.flush(runs);
+        let swallow = had_space || self.ends_with_break || self.text.is_empty();
+        let index = self.push_marked_box(runs, style, START_EDGE_MARK, inline_box);
+        self.ends_with_break = swallow;
+        index
+    }
+
+    /// Pushes the box for the end edge of an inline element whose span is `style`, inside the
+    /// span styled `parent`.
+    pub(crate) fn push_end_edge(
+        &mut self,
+        runs: &mut StyleRunBuilder<'_, impl Brush>,
+        style: SpanStyle,
+        parent: SpanStyle,
+        inline_box: InlineBox,
+    ) -> usize {
+        let swallow = self.ends_with_break || self.text.is_empty();
+        let mark = if self.text.ends_with([' ', '\t', '-', '\u{200B}']) {
+            END_EDGE_BREAK_MARK
+        } else {
+            END_EDGE_MARK
+        };
+        let start = self.text.len();
+        let index = self.push_marked_box(runs, style, mark, inline_box);
+        // A collapsible space still pending at the end of the element is placed after it, so
+        // that it is dropped at a line end like any other trailing space.
+        if let Some(pending) = &mut self.pending {
+            pending.style = parent;
+            self.map.shift(pending.kept_unit, self.text.len() - start);
+        }
+        self.ends_with_break = swallow;
+        index
+    }
+
+    /// Pushes `mark` and the box it marks, returning the box's index.
+    fn push_marked_box(
+        &mut self,
+        runs: &mut StyleRunBuilder<'_, impl Brush>,
+        style: SpanStyle,
+        mark: char,
+        inline_box: InlineBox,
+    ) -> usize {
+        let start = self.text.len();
+        self.text.push(mark);
+        let index = self.text.len();
+        self.text.push(INLINE_BOX_CHAR);
+        runs.push_style_run(style.style, start..self.text.len());
+        runs.push_inline_box(InlineBox {
+            index,
+            ..inline_box
+        });
+        self.ends_with_break = false;
+        self.has_marks = true;
+        index
+    }
+
+    /// Commits preserved `text`, following each tab with the box that carries its advance.
+    fn commit_preserved(
+        &mut self,
+        runs: &mut StyleRunBuilder<'_, impl Brush>,
+        style: SpanStyle,
+        node: u64,
+        text: &str,
+        changes: &[TextChange],
+    ) {
+        let mut start = 0;
+        if let Some(first_id) = self.tab_box_id {
+            for (tab, _) in text.match_indices('\t') {
+                if start < tab {
+                    let range = Range::from(start..tab);
+                    self.commit(runs, style, text, changes, range, UnitKind::Identity);
+                }
+                // The tab is shaped at size zero, so that it draws nothing and its advance
+                // is the box's alone.
+                let tab_style = self.zero_size_style(runs, style);
+                let tab_style = SpanStyle {
+                    style: tab_style,
+                    parent: style.parent,
+                };
+                let range = Range::from(tab..tab + 1);
+                self.commit(runs, tab_style, text, changes, range, UnitKind::Identity);
+                let inline_box = InlineBox {
+                    id: first_id + self.tabs.len() as u64,
+                    index: 0,
+                    width: 0.0,
+                    height: 0.0,
+                    baseline: None,
+                    vertical_align: Default::default(),
+                };
+                let index = self.push_marked_box(runs, style, TAB_MARK, inline_box);
+                self.tabs.push((node, index));
+                start = tab + 1;
+            }
+        }
+        if start == 0 || start < text.len() {
+            let range = Range::from(start..text.len());
+            self.commit(runs, style, text, changes, range, UnitKind::Identity);
+        }
+    }
+
+    /// A copy of `style` that shapes to nothing, as a sibling of `style`.
+    fn zero_size_style(
+        &mut self,
+        runs: &mut StyleRunBuilder<'_, impl Brush>,
+        style: SpanStyle,
+    ) -> u16 {
+        if let Some((base, zero)) = self.tab_style
+            && base == style.style
+        {
+            return zero;
+        }
+        let zero = runs.push_modified_style(
+            style.style,
+            style.parent,
+            [
+                StyleProperty::FontSize(0.0),
+                StyleProperty::LineHeight(LineHeight::Absolute(0.0)),
+                StyleProperty::LetterSpacing(0.0),
+                StyleProperty::WordSpacing(0.0),
+            ],
+        );
+        self.tab_style = Some((style.style, zero));
+        zero
+    }
+
     pub(crate) fn push_out_of_flow_box(&mut self, node: u64) -> usize {
         self.map.begin_node(node);
         let index = self.text.len();
@@ -220,6 +363,7 @@ impl Collapser {
         &mut self,
         runs: &mut StyleRunBuilder<'_, impl Brush>,
         style: SpanStyle,
+        node: u64,
         text: &str,
         changes: &[TextChange],
         white_space: WhiteSpace,
@@ -231,14 +375,7 @@ impl Collapser {
                 self.pending = None;
             }
             self.flush(runs);
-            self.commit(
-                runs,
-                style,
-                text,
-                changes,
-                Range::from(0..text.len()),
-                UnitKind::Identity,
-            );
+            self.commit_preserved(runs, style, node, text, changes);
             return;
         }
 
@@ -341,12 +478,13 @@ impl Collapser {
 
     /// Resolves a pending run: it collapses to one space unless it is at the start of the
     /// formatting context or follows a preserved segment break, in which case it is removed.
-    fn flush(&mut self, runs: &mut StyleRunBuilder<'_, impl Brush>) {
+    /// Returns whether a space was added.
+    fn flush(&mut self, runs: &mut StyleRunBuilder<'_, impl Brush>) -> bool {
         let Some(pending) = self.pending.take() else {
-            return;
+            return false;
         };
         if self.text.is_empty() || self.ends_with_break {
-            return;
+            return false;
         }
         let start = self.text.len();
         self.text.push_str(pending.space);
@@ -359,6 +497,7 @@ impl Collapser {
         runs.push_style_run(style, range);
         self.map.shift(pending.kept_unit + 1, pending.space.len());
         self.ends_with_break = false;
+        true
     }
 
     /// Commits `text[range]` unchanged, mapping the parts outside `changes` as `exact`.

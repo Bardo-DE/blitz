@@ -29,7 +29,7 @@ use blitz_dom::{BaseDocument, ElementData, Node, NodeId, local_name};
 use blitz_traits::devtools::DevtoolSettings;
 use blitz_traits::events::Point as BlitzPoint;
 
-use style::values::computed::{BorderCornerRadius, ColorOrAuto};
+use style::values::computed::{BorderCornerRadius, BorderStyle, ColorOrAuto};
 use style::{
     properties::{
         ComputedValues, generated::longhands::visibility::computed_value::T as StyloVisibility,
@@ -1049,9 +1049,10 @@ impl ElementCx<'_, '_> {
 
             // Render inline element backgrounds (e.g. `<span style="background: ...">`)
             // behind the text and selection highlight.
+            self.draw_inline_boxes(scene, transform);
             crate::text::draw_inline_backgrounds(
                 scene,
-                text_layout.layout.lines(),
+                text_layout,
                 self.context.dom,
                 transform,
                 self.node.id,
@@ -1099,6 +1100,79 @@ impl ElementCx<'_, '_> {
                 &mut draw_text_context,
                 text_overflow,
             );
+        }
+    }
+
+    /// Paint the boxes of the inline elements with margin, border, padding or rounded
+    /// corners that this inline root lays out: one per line each is on, outermost first.
+    fn draw_inline_boxes(&self, scene: &mut impl PaintScene, transform: Affine) {
+        let scale = self.scale;
+        for fragment in self.node.inline_box_fragments() {
+            let Some(node) = self.context.dom.get_node(fragment.node_id) else {
+                continue;
+            };
+            let Some(styles) = node.primary_styles() else {
+                continue;
+            };
+            if styles.clone_visibility() != StyloVisibility::Visible {
+                continue;
+            }
+            drop(styles);
+
+            // Fragment rects are in device pixels, and boxes are described in CSS pixels.
+            let rect = fragment.rect;
+            let mut layout = Layout::new();
+            layout.size.width = ((rect.right - rect.left) as f64 / scale) as f32;
+            layout.size.height = ((rect.bottom - rect.top) as f64 / scale) as f32;
+            let origin = transform * Affine::translate((rect.left as f64, rect.top as f64));
+            let mut cx = self.context.element_cx(node, layout, origin, None);
+
+            // Percentages of border and padding don't affect painting here: borders are
+            // lengths, and padding is already inside the rect.
+            let border = cx.style.get_border();
+            let width = |width: f32, style: BorderStyle| {
+                if style.none_or_hidden() {
+                    0.0
+                } else {
+                    width as f64 * scale
+                }
+            };
+            let mut insets = Insets {
+                x0: width(
+                    border.border_left_width.0.to_f32_px(),
+                    border.border_left_style,
+                ),
+                y0: width(
+                    border.border_top_width.0.to_f32_px(),
+                    border.border_top_style,
+                ),
+                x1: width(
+                    border.border_right_width.0.to_f32_px(),
+                    border.border_right_style,
+                ),
+                y1: width(
+                    border.border_bottom_width.0.to_f32_px(),
+                    border.border_bottom_style,
+                ),
+            };
+            // A sliced end has neither border nor corners.
+            let mut radii = cx.frame.border_radii;
+            if !fragment.has_left_edge {
+                insets.x0 = 0.0;
+                radii.top_left = Vec2::ZERO;
+                radii.bottom_left = Vec2::ZERO;
+            }
+            if !fragment.has_right_edge {
+                insets.x1 = 0.0;
+                radii.top_right = Vec2::ZERO;
+                radii.bottom_right = Vec2::ZERO;
+            }
+            cx.frame = CssBox::new(cx.frame.border_box, insets, Insets::ZERO, radii);
+
+            cx.draw_outset_box_shadow(scene);
+            cx.draw_background(scene);
+            cx.draw_inset_box_shadow(scene);
+            cx.draw_border(scene);
         }
     }
 
@@ -1161,9 +1235,12 @@ impl ElementCx<'_, '_> {
 
             // Render text
             let mut draw_text_context = self.context.draw_text_context.borrow_mut();
+            let layout = input_data.editor.try_layout().unwrap();
+            // A text input's editor has no tab stops; at least draw nothing for a tab.
+            draw_text_context.hide_tabs(layout, input_data.editor.displayed_text());
             crate::text::stroke_text(
                 scene,
-                input_data.editor.try_layout().unwrap().lines(),
+                layout.lines(),
                 self.context.dom,
                 transform,
                 TextPaintOptions {
@@ -1175,6 +1252,7 @@ impl ElementCx<'_, '_> {
                 &mut draw_text_context,
                 None,
             );
+            draw_text_context.hide_tabs(layout, "");
         }
     }
 
