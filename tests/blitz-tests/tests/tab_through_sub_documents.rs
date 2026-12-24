@@ -80,3 +80,21 @@ fn a_frame_without_focussable_nodes_is_skipped() {
     let backward = tab_through(&mut harness, Modifiers::SHIFT, 2);
     assert_eq!(backward, ["after", "before"]);
 }
+
+#[test]
+fn tab_into_a_line_input_selects_its_text_and_a_textarea_keeps_its_caret() {
+    let mut harness = Harness::from_html(
+        r#"<html><body><input id="a"><input id="b" value="hello"><textarea id="c">text</textarea></body></html>"#,
+    );
+    harness.click("#a");
+    let selected = |harness: &Harness, id: &str| {
+        let base = harness.base();
+        let node = base.get_node(harness.node(id)).unwrap();
+        let input = node.element_data().unwrap().text_input_data().unwrap();
+        input.editor.selected_text().map(str::to_owned)
+    };
+    assert_eq!(tab_through(&mut harness, Modifiers::empty(), 1), ["b"]);
+    assert_eq!(selected(&harness, "#b").as_deref(), Some("hello"));
+    assert_eq!(tab_through(&mut harness, Modifiers::empty(), 1), ["c"]);
+    assert_eq!(selected(&harness, "#c"), None);
+}

@@ -69,6 +69,7 @@ impl BaseDocument {
             }
         }
         self.set_focus_to_at(id, timestamp);
+        self.select_line_input(id, timestamp);
         if let Some(sub_doc) = self.subdoc_mut(id) {
             let mut sub_doc = sub_doc.inner_mut();
             sub_doc.clear_focus();
@@ -76,6 +77,28 @@ impl BaseDocument {
                 FocusDirection::Forward => sub_doc.focus_next_node(),
                 FocusDirection::Backward => sub_doc.focus_prev_node(),
             };
+        }
+    }
+
+    /// Tab into a one-line text input selects its text, as in browsers; a textarea keeps its
+    /// caret where it was.
+    fn select_line_input(&mut self, id: NodeId, timestamp: Timestamp) {
+        let Some(input) = self
+            .nodes
+            .get_mut(id)
+            .and_then(|node| node.element_data_mut())
+            .and_then(|element| element.text_input_data_mut())
+            .filter(|input| !input.is_multiline)
+        else {
+            return;
+        };
+        let previous = input.selection_endpoints();
+        input
+            .editor
+            .driver(&mut self.font_ctx.lock().unwrap(), &mut self.layout_ctx)
+            .select_all();
+        if input.selection_endpoints() != previous {
+            self.queue_selectionchange(id, timestamp);
         }
     }
 
