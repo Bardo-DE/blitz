@@ -677,14 +677,18 @@ pub(crate) fn handle_pointerup(
                 }
                 doc.queue_ua_event(target, DomEventData::Click(event.clone()), timestamp);
             }
-            MouseEventButton::Secondary => {
-                doc.queue_ua_event(target, DomEventData::AuxClick(event.clone()), timestamp);
-                doc.queue_ua_event(target, DomEventData::ContextMenu(event.clone()), timestamp);
-            }
-            MouseEventButton::Auxiliary | MouseEventButton::Fourth | MouseEventButton::Fifth => {
+            MouseEventButton::Secondary
+            | MouseEventButton::Auxiliary
+            | MouseEventButton::Fourth
+            | MouseEventButton::Fifth => {
                 doc.queue_ua_event(target, DomEventData::AuxClick(event.clone()), timestamp);
             }
         }
+    }
+    // A context menu is no click: it is about what is under the pointer, also when the press
+    // closed something that lay over it.
+    if do_click && event.button == MouseEventButton::Secondary {
+        doc.queue_ua_event(target, DomEventData::ContextMenu(event.clone()), timestamp);
     }
 }
 
