@@ -1139,3 +1139,51 @@ impl BaseDocument {
         }
     }
 }
+
+#[cfg(test)]
+mod client_rect_tests {
+    use crate::{Attribute, BaseDocument, DocumentConfig, ScrollBehavior, qual_name};
+    use blitz_traits::shell::{ColorScheme, Viewport};
+
+    fn style(value: &str) -> Attribute {
+        Attribute {
+            name: qual_name!("style"),
+            value: value.to_string(),
+        }
+    }
+
+    /// A box's own scrolling moves what it holds, never the box.
+    #[test]
+    fn a_scrolled_box_stands_where_it_did() {
+        let mut doc = BaseDocument::new(DocumentConfig {
+            viewport: Some(Viewport::new(800, 600, 1.0, ColorScheme::Light)),
+            ..Default::default()
+        });
+        let root_id = doc.root_node().id;
+        let mut mutator = doc.mutate();
+        let html = mutator.create_element(qual_name!("html"), vec![style("display:block")]);
+        let body = mutator.create_element(qual_name!("body"), vec![style("display:block")]);
+        let port = mutator.create_element(
+            qual_name!("div"),
+            vec![style(
+                "display:block; width:100px; height:40px; overflow:auto",
+            )],
+        );
+        let held = mutator.create_element(
+            qual_name!("div"),
+            vec![style("display:block; height:200px")],
+        );
+        mutator.append_children(port, &[held]);
+        mutator.append_children(body, &[port]);
+        mutator.append_children(html, &[body]);
+        mutator.append_children(root_id, &[html]);
+        drop(mutator);
+        doc.resolve_at_time_origin();
+
+        let at = |doc: &BaseDocument, id| doc.get_client_bounding_rect(id).expect("laid out").y;
+        let (before, inside) = (at(&doc, port), at(&doc, held));
+        doc.scroll_to(port, 0.0, 30.0, ScrollBehavior::Instant);
+        assert_eq!(at(&doc, port), before, "the box moved with its content");
+        assert_eq!(at(&doc, held), inside - 30.0, "the content did not move");
+    }
+}

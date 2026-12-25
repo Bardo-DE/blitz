@@ -3233,13 +3233,19 @@ impl BaseDocument {
     }
 
     /// `node_id`'s document-relative position and unrounded (sub-pixel) layout in physical
-    /// coordinates, for CSSOM geometry APIs such as `getBoundingClientRect`.
+    /// coordinates, for CSSOM geometry APIs such as `getBoundingClientRect`. Its ancestors'
+    /// scrolling moves a box; its own moves only its content.
     #[cfg(not(feature = "writing-mode"))]
     pub(crate) fn physical_unrounded_geometry(
         &self,
         node_id: NodeId,
     ) -> (crate::util::Point<f32>, taffy::Layout) {
-        let mut pos = crate::util::Point { x: 0.0, y: 0.0 };
+        // The node's own scroll, which the walk below takes off with its ancestors'.
+        let own = self.nodes[node_id].scroll_offset();
+        let mut pos = crate::util::Point {
+            x: own.x as f32,
+            y: own.y as f32,
+        };
         let mut current = Some(node_id);
         while let Some(id) = current {
             let node = &self.nodes[id];
@@ -3330,8 +3336,10 @@ impl BaseDocument {
         if let Some(parent) = offset_parent.filter(|parent| !parent.is_static_body()) {
             let (parent_pos, parent_layout) = self.physical_unrounded_geometry(parent.id);
             let border = parent_layout.border;
-            x -= (parent_pos.x + border.left) as f64;
-            y -= (parent_pos.y + border.top) as f64;
+            // Offsets are of the layout: the offsetParent's own scrolling is not in them.
+            let own = parent.scroll_offset();
+            x -= (parent_pos.x + border.left) as f64 - own.x;
+            y -= (parent_pos.y + border.top) as f64 - own.y;
         }
 
         Some(BoundingRect {
@@ -3367,11 +3375,13 @@ impl BaseDocument {
         let fragments = node.inline_fragment_boxes()?;
         let inline_root = node.inline_root_ancestor()?;
 
-        // Fragment boxes are relative to the inline root's border box.
+        // Fragment boxes are relative to the inline root's border box, and are its content: its
+        // own scrolling moves them.
         let (root_pos, _) = self.physical_unrounded_geometry(inline_root.id);
         let scroll = self.client_scroll_offset(inline_root);
-        let origin_x = root_pos.x as f64 - scroll.x;
-        let origin_y = root_pos.y as f64 - scroll.y;
+        let own = inline_root.scroll_offset();
+        let origin_x = root_pos.x as f64 - own.x - scroll.x;
+        let origin_y = root_pos.y as f64 - own.y - scroll.y;
 
         Some(fragments.map(move |rect| BoundingRect {
             x: snap_to_layout_unit(origin_x + rect.left as f64),

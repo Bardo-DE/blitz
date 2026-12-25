@@ -491,7 +491,12 @@ impl BaseDocument {
         node_id: crate::NodeId,
     ) -> (crate::util::Point<f32>, Layout) {
         // Without a vertical box on the containing-block chain there is nothing to physicalise.
-        let mut pos = crate::util::Point { x: 0.0, y: 0.0 };
+        // The node's own scroll, which the walk below takes off with its ancestors'.
+        let own = self.nodes[node_id].scroll_offset();
+        let mut pos = crate::util::Point {
+            x: own.x as f32,
+            y: own.y as f32,
+        };
         let mut has_vertical = false;
         let mut current = Some(node_id);
         while let Some(id) = current {
@@ -515,8 +520,8 @@ impl BaseDocument {
             placer_size,
             overflow.x.is_scroll_container() || overflow.y.is_scroll_container(),
         );
-        pos.x += layout.location.x - node.scroll_offset().x as f32;
-        pos.y += layout.location.y - node.scroll_offset().y as f32;
+        pos.x += layout.location.x;
+        pos.y += layout.location.y;
         (pos, layout)
     }
 
