@@ -1341,9 +1341,8 @@ impl<'doc> DocumentMutator<'doc> {
         self.doc.discard_subtree_boxes(node_id);
         self.doc.reset_layout_parent(node_id);
         self.doc.iter_subtree_mut(node_id, |node_id, doc| {
-            if let Some(data) = doc.nodes[node_id].try_stylo_element_data() {
-                // SAFETY: the document is borrowed mutably, so no borrow of the data is out
-                unsafe { data.clear() };
+            if let Some(data) = doc.nodes[node_id].try_stylo_element_data_mut() {
+                **data = None;
             }
         });
     }
