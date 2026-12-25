@@ -29,8 +29,8 @@ use blitz_traits::devtools::DevtoolSettings;
 use blitz_traits::events::EventDispatchSource;
 use blitz_traits::events::{
     BlitzFocusEvent, BlitzInputEvent, BlitzPointerEvent, BlitzPointerId, BlitzResizeEvent,
-    BlitzWindowResizeEvent, DomEvent, DomEventData, HitResult, MouseEventButtons, PointerCoords,
-    UiEvent,
+    BlitzWindowResizeEvent, DomEvent, DomEventData, HitResult, MouseEventButton, MouseEventButtons,
+    PointerCoords, UiEvent,
 };
 use blitz_traits::navigation::{DummyNavigationProvider, NavigationProvider};
 use blitz_traits::net::{AbortSignal, DummyNetProvider, NetProvider, Request, http};
@@ -357,6 +357,10 @@ pub struct BaseDocument {
     pub(crate) active_node_id: Option<NodeId>,
     /// The node which recieved a mousedown event (if any)
     pub(crate) mousedown_node_id: Option<NodeId>,
+    /// The button that is down and what it went down on, outermost ancestor first (if any). A
+    /// click goes to the innermost of these that the release is also in, whatever has left the
+    /// document since.
+    pub(crate) pressed: Option<(MouseEventButton, Vec<NodeId>)>,
     /// The timestamp of the last mousedown event (for double-click detection)
     pub(crate) last_mousedown_time: Option<Timestamp>,
     /// The position where mousedown occurred (for selection drags and double-click detection)
@@ -628,6 +632,7 @@ impl BaseDocument {
             ime_composition: None,
             active_node_id: None,
             mousedown_node_id: None,
+            pressed: None,
             has_active_animations: false,
             subdoc_is_animating: false,
             has_canvas: false,
@@ -924,6 +929,7 @@ impl BaseDocument {
         } else {
             self.unactive_node();
             self.mousedown_node_id = None;
+            self.pressed = None;
             self.drag_mode = DragMode::None;
             if let Some(id) = self.focus_node_id {
                 self.cancel_ime_composition(id, timestamp);

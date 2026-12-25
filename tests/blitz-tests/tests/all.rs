@@ -21,6 +21,7 @@ mod br_trailing_line;
 mod button_alignment;
 mod button_cursor;
 mod checked_attribute;
+mod click_target;
 mod clipboard;
 mod comment_layout;
 mod composition_events;

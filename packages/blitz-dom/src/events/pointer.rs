@@ -641,6 +641,11 @@ pub(crate) fn handle_pointerup(
     let drag_mode = doc.drag_mode.take();
     doc.stop_selection_autoscroll();
     doc.end_sub_document_drag();
+    let clicked = doc
+        .pressed
+        .take()
+        .filter(|(button, _)| *button == event.button)
+        .and_then(|(_, pressed)| innermost_common(&pressed, &doc.ancestor_chain_from_root(target)));
 
     // Don't dispatch click if we were doing a text selection drag or panning
     // the document with a touch. Nor for a prevented touch or pen: that may be a
@@ -662,7 +667,9 @@ pub(crate) fn handle_pointerup(
         doc.shell_provider.request_redraw();
     }
 
-    if do_click {
+    // A click is a press and a release on one element: with the two on different ones it goes
+    // to the innermost that holds both, so a drag let go over a button does not press it.
+    if do_click && let Some(target) = clicked {
         match event.button {
             MouseEventButton::Main => {
                 if event.is_finger() && !forwards_pointer_events(&doc.nodes[target]) {
@@ -679,6 +686,11 @@ pub(crate) fn handle_pointerup(
             }
         }
     }
+}
+
+/// The last node that is in both of two chains of ancestors, each outermost first.
+fn innermost_common(a: &[NodeId], b: &[NodeId]) -> Option<NodeId> {
+    a.iter().rev().find(|node| b.contains(node)).copied()
 }
 
 pub(crate) fn handle_click(
