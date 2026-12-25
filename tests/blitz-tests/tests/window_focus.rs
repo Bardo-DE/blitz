@@ -96,7 +96,7 @@ fn window_blur_ends_scrollbar_drag_and_clears_active_state() {
 }
 
 #[test]
-fn window_blur_cancels_composition_without_blurring_the_input() {
+fn window_blur_keeps_what_was_being_composed_without_blurring_the_input() {
     let mut harness = Harness::from_html(r#"<input id="text" type="text">"#);
     let input = harness.node("#text");
     harness.click("#text");
@@ -113,8 +113,11 @@ fn window_blur_cancels_composition_without_blurring_the_input() {
 
     assert_eq!(
         harness.dispatch_recorded([UiEvent::untimed(UiEventData::WindowBlur)]),
-        ["selectionchange", "compositionend", "windowblur"]
+        ["input", "compositionend", "windowblur"]
     );
+    harness.base_mut().with_text_input(input, |driver| {
+        assert_eq!(driver.editor().raw_text(), "x");
+    });
     assert_eq!(harness.focused(), Some(input));
     assert_eq!(
         harness.dispatch_recorded([UiEvent::untimed(UiEventData::WindowFocus)]),

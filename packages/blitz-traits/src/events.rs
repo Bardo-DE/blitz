@@ -99,6 +99,9 @@ pub enum UiEventData {
     Ime(BlitzImeEvent),
     AppleStandardKeybinding(SmolStr),
     Paste(String),
+    /// Click an element without a pointer, for what an assistive technology asks to have
+    /// activated where no pointer can reach it
+    Activate(NodeId),
     /// A drag has entered the document or moved within it
     DragOver(BlitzDragEvent),
     /// A drag has left the document or been cancelled

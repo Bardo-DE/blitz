@@ -30,7 +30,7 @@ use crate::{
             ConstructionTask, ConstructionTaskData, ConstructionTaskResult,
             ConstructionTaskResultData, LayoutChildren, collect_layout_children,
         },
-        damage::{ALL_DAMAGE, CONSTRUCT_BOX, CONSTRUCT_DESCENDENT, CONSTRUCT_FC},
+        damage::{ALL_DAMAGE, CONSTRUCT_BOX, CONSTRUCT_DESCENDENT, CONSTRUCT_FC, ONLY_RELAYOUT},
         inline::build_inline_layout_into,
     },
     node::TextBrush,
@@ -115,7 +115,13 @@ impl BaseDocument {
         }
 
         // Propagate damage flags (from mutation and restyles) up and down the tree
-        self.propagate_damage_flags(root_node_id);
+        let damage = self.propagate_damage_flags(root_node_id);
+        // Anything that moves or remakes boxes changes the accessibility tree. So may a
+        // repaint (visibility), though not the repaints of a running animation.
+        let relayout = ONLY_RELAYOUT | CONSTRUCT_BOX | CONSTRUCT_FC | CONSTRUCT_DESCENDENT;
+        if damage.intersects(relayout) || (!damage.is_empty() && !self.is_animating()) {
+            self.has_changes = true;
+        }
         timer.record_time("damage");
 
         // Fix up tree for layout (insert anonymous blocks as necessary, etc)
@@ -207,6 +213,9 @@ impl BaseDocument {
             self.stop_selection_autoscroll();
         } else {
             self.tick_selection_autoscroll(current_time_for_animations);
+        }
+        if !self.hosted {
+            self.sync_ime_cursor_area();
         }
         timer.record_time("subdocs");
 

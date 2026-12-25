@@ -1,7 +1,8 @@
 use blitz_traits::{
     SmolStr,
     events::{
-        BlitzBeforeInputEvent, BlitzCompositionEvent, BlitzImeEvent, BlitzInputType, DomEventData,
+        BlitzBeforeInputEvent, BlitzCompositionEvent, BlitzImeEvent, BlitzInputEvent,
+        BlitzInputType, DomEventData,
     },
     node_id::NodeId,
     time::Timestamp,
@@ -39,10 +40,88 @@ impl BaseDocument {
         true
     }
 
-    pub(crate) fn cancel_ime_composition(&mut self, target: NodeId, timestamp: Timestamp) {
-        if self.reset_ime_composition(target) {
-            self.queue_composition_end(target, SmolStr::default(), timestamp);
+    /// End the composition in `target` as it is being left: what was composed stays, as in
+    /// browsers, and is reported as input.
+    pub(crate) fn finish_ime_composition(&mut self, target: NodeId, timestamp: Timestamp) {
+        if !self.is_composing_node(target) {
+            return;
         }
+        let Some(composition) = self.ime_composition.take() else {
+            return;
+        };
+        let mut kept = None;
+        self.with_text_input(target, |mut driver| {
+            if driver.editor().is_composing() {
+                driver.finish_compose();
+                kept = Some(driver.editor().raw_text().to_string());
+            }
+        });
+        let data = if let Some(value) = kept {
+            self.has_changes = true;
+            self.queue_ua_event(
+                target,
+                DomEventData::Input(BlitzInputEvent { value }),
+                timestamp,
+            );
+            composition.last_data
+        } else {
+            SmolStr::default()
+        };
+        self.queue_composition_end(target, data, timestamp);
+    }
+
+    /// Tell the IME where the caret is when it has moved, so that its candidate window
+    /// follows the text being typed.
+    pub(crate) fn sync_ime_cursor_area(&mut self) {
+        let area = self.caret_area();
+        if area == self.ime_area {
+            return;
+        }
+        self.ime_area = area;
+        if let Some((_, [x, y, width, height])) = area {
+            self.shell_provider.set_ime_cursor_area(x, y, width, height);
+        }
+    }
+
+    /// The focused text input, which may be inside a frame, and the box of its caret in client
+    /// coordinates. An input with no caret to show gives the box of its text.
+    fn caret_area(&self) -> Option<(NodeId, [f32; 4])> {
+        let focused = self.focus_node_id?;
+        let node = self.get_node(focused)?;
+        let element = node.element_data()?;
+        if let Some(framed) = element.sub_doc_data() {
+            let (id, [x, y, width, height]) = framed.inner().caret_area()?;
+            let origin = self.frame_content_origin(focused)?;
+            let (x, y) = (x + origin.x as f32, y + origin.y as f32);
+            return Some((id, [x, y, width, height]));
+        }
+        let input = element.text_input_data()?;
+        let rect = self.get_client_bounding_rect(focused)?;
+        let layout = node.unrounded_layout();
+        let left = rect.x as f32 + layout.border.left + layout.padding.left;
+        let top = rect.y as f32 + layout.border.top + layout.padding.top;
+        let width = node.final_layout().content_box_width();
+        let height = node.final_layout().content_box_height();
+        let Some(caret) = input.editor.cursor_geometry(1.5) else {
+            return Some((focused, [left, top, width, height]));
+        };
+        let scale = input.editor.scale();
+        let (scroll_x, scroll_y) = if input.is_multiline {
+            (0.0, input.scroll_offset)
+        } else {
+            (input.scroll_offset, 0.0)
+        };
+        let x = caret.x0 as f32 / scale - scroll_x;
+        let y = caret.y0 as f32 / scale - scroll_y + node.text_input_v_centering_offset() as f32;
+        Some((
+            focused,
+            [
+                left + x.clamp(0.0, width.max(0.0)),
+                top + y,
+                (caret.x1 - caret.x0) as f32 / scale,
+                (caret.y1 - caret.y0) as f32 / scale,
+            ],
+        ))
     }
 
     pub(super) fn finish_pending_composition(&mut self, target: NodeId, timestamp: Timestamp) {

@@ -254,6 +254,7 @@ impl BaseDocument {
             }
             GeneratedTextInputEvent::Input => {
                 let value = input_data.editor.raw_text().to_string();
+                self.has_changes = true;
                 self.queue_ua_event(
                     node_id,
                     DomEventData::Input(BlitzInputEvent { value }),
@@ -279,6 +280,7 @@ impl BaseDocument {
                 timestamp,
             ),
             GeneratedTextInputEvent::Select | GeneratedTextInputEvent::PreEditChange => {
+                self.has_changes = true;
                 self.shell_provider.request_redraw();
             }
             GeneratedTextInputEvent::SelectionChange => {

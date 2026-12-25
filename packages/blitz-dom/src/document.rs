@@ -438,9 +438,14 @@ pub struct BaseDocument {
     /// Load state (abort controller and in-flight request id) for each
     /// `<iframe>` element whose sub-document is loaded automatically
     pub(crate) iframe_loads: HashMap<NodeId, crate::iframe::IframeLoad>,
-    /// Whether the DOM or focus changed since the accessibility tree was last pushed
+    /// Whether anything the accessibility tree says (content, state, focus, text, scrolling,
+    /// layout) changed since it was last pushed
     pub(crate) has_changes: bool,
-    /// Set of changed nodes for updating the accessibility tree
+    /// The ids of the nodes in the accessibility tree last built
+    #[cfg(feature = "accessibility")]
+    pub(crate) accessibility_ids: Mutex<crate::accessibility::AccessibilityIds>,
+    /// The focused text input and the caret area the IME was last told of
+    pub(crate) ime_area: Option<(NodeId, [f32; 4])>,
     pub(crate) deferred_construction_nodes: Vec<ConstructionTask>,
 
     /// Nodes that contain custom widgets
@@ -645,6 +650,9 @@ impl BaseDocument {
             pending_resource_deallocations: Vec::new(),
 
             has_changes: false,
+            #[cfg(feature = "accessibility")]
+            accessibility_ids: Default::default(),
+            ime_area: None,
             deferred_construction_nodes: Vec::new(),
             image_cache: HashMap::new(),
             pending_images: HashMap::new(),
@@ -932,7 +940,7 @@ impl BaseDocument {
             self.pressed = None;
             self.drag_mode = DragMode::None;
             if let Some(id) = self.focus_node_id {
-                self.cancel_ime_composition(id, timestamp);
+                self.finish_ime_composition(id, timestamp);
             }
             self.shell_provider.request_redraw();
             DomEventData::WindowBlur
@@ -1004,6 +1012,7 @@ impl BaseDocument {
     }
 
     pub(crate) fn queue_selectionchange(&mut self, target: NodeId, timestamp: Timestamp) {
+        self.has_changes = true;
         if self.pending_selectionchange.contains(&target) || !self.nodes.contains_key(target) {
             return;
         }
@@ -1535,15 +1544,26 @@ impl BaseDocument {
         self.remove_node_from_tree(anon_id);
     }
 
-    /// Whether the DOM or focus changed since the last [`Self::clear_changes`]
-    /// (i.e. whether the accessibility tree is out of date)
+    /// Whether this document or one framed in it changed since the last
+    /// [`Self::clear_changes`] (i.e. whether the accessibility tree is out of date)
     pub fn has_changes(&self) -> bool {
         self.has_changes
+            || self.sub_document_nodes.iter().any(|&id| {
+                self.get_node(id)
+                    .and_then(|node| node.element_data())
+                    .and_then(|element| element.sub_doc_data())
+                    .is_some_and(|framed| framed.inner().has_changes())
+            })
     }
 
     /// Mark the accessibility tree as up to date
     pub fn clear_changes(&mut self) {
         self.has_changes = false;
+        for id in self.sub_document_node_ids() {
+            if let Some(framed) = self.subdoc_mut(id) {
+                framed.inner_mut().clear_changes();
+            }
+        }
     }
 
     pub fn create_text_node(&mut self, text: &str) -> NodeId {
@@ -2139,6 +2159,10 @@ impl BaseDocument {
         if self.style_depends_on_state(state) {
             self.snapshot_node_state_only(node_id);
         }
+        // A checked state is in the accessibility tree.
+        if state.intersects(ElementState::CHECKED) {
+            self.has_changes = true;
+        }
         cb(&mut self.nodes[node_id]);
     }
 
@@ -2270,9 +2294,10 @@ impl BaseDocument {
                     node.remove_focus_within()
                 });
             }
-            self.cancel_ime_composition(id, timestamp);
+            self.finish_ime_composition(id, timestamp);
             self.commit_focused_input_change(id, timestamp);
             self.focus_node_id = None;
+            self.ime_area = None;
             self.focused_input_committed_value = None;
             self.has_changes = true;
             self.shell_provider.request_redraw();
@@ -2384,10 +2409,11 @@ impl BaseDocument {
         }
 
         if let Some(id) = old_focus_node_id {
-            self.cancel_ime_composition(id, timestamp);
+            self.finish_ime_composition(id, timestamp);
             self.commit_focused_input_change(id, timestamp);
         }
 
+        self.ime_area = None;
         self.focus_node_id = Some(focus_node_id);
         self.snapshot_focused_input_value();
         self.has_changes = true;
@@ -3212,6 +3238,7 @@ impl BaseDocument {
     }
 
     pub fn set_viewport_scroll(&mut self, scroll: crate::Point<f64>) {
+        self.has_changes |= scroll != self.viewport_scroll();
         self.nodes.set_viewport_scroll(scroll);
     }
 
@@ -3284,6 +3311,16 @@ impl BaseDocument {
             y: snap_to_layout_unit(pos.y as f64 - scroll.y),
             width: snap_to_layout_unit(size.width as f64),
             height: snap_to_layout_unit(size.height as f64),
+        })
+    }
+
+    /// Where the document framed by `host` starts, in this document's client coordinates.
+    pub(crate) fn frame_content_origin(&self, host: NodeId) -> Option<crate::Point<f64>> {
+        let rect = self.get_client_bounding_rect(host)?;
+        let layout = self.get_node(host)?.unrounded_layout();
+        Some(crate::Point {
+            x: rect.x + f64::from(layout.border.left + layout.padding.left),
+            y: rect.y + f64::from(layout.border.top + layout.padding.top),
         })
     }
 

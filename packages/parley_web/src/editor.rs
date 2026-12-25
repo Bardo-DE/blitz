@@ -533,6 +533,16 @@ where
         self.plain().set_compose(&preedit.displayed(), cursor);
     }
 
+    /// Stop composing and keep the preedit text as part of the value. A masked editor, whose
+    /// value never holds the preedit's characters, drops it.
+    pub fn finish_compose(&mut self) {
+        if self.editor.is_masked() {
+            self.plain().clear_compose();
+        } else {
+            self.plain().finish_compose();
+        }
+    }
+
     forward! {
         /// Remove the IME preedit text.
         clear_compose();

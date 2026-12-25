@@ -130,11 +130,10 @@ impl<Rend: WindowRenderer> BlitzApplication<Rend> {
                         accesskit_xplat::WindowEvent::InitialTreeRequested => {
                             window.build_accessibility_tree();
                         }
-                        accesskit_xplat::WindowEvent::AccessibilityDeactivated => {
-                            // TODO
-                        }
-                        accesskit_xplat::WindowEvent::ActionRequested(_req) => {
-                            // TODO
+                        // The adapter asks for no more trees once it is inactive.
+                        accesskit_xplat::WindowEvent::AccessibilityDeactivated => {}
+                        accesskit_xplat::WindowEvent::ActionRequested(request) => {
+                            window.handle_accessibility_action(request);
                         }
                     }
                 }

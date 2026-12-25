@@ -351,6 +351,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             UiEventData::Ime(_) => focussed_node_id,
             UiEventData::Paste(_) => focussed_node_id,
             UiEventData::AppleStandardKeybinding(_) => focussed_node_id,
+            UiEventData::Activate(node_id) => Some(node_id),
             UiEventData::DragOver(_) => drag_target,
             UiEventData::DragLeave(_) => drag_target,
             UiEventData::Drop(_) => drag_target,
@@ -423,6 +424,16 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             // (Enter in a field that submits) cancels it too.
             UiEventData::AppleStandardKeybinding(data) => {
                 self.doc.inner_mut().held_key_commands.push(data);
+            }
+            UiEventData::Activate(_) => {
+                let click = self
+                    .doc
+                    .inner()
+                    .get_node(target)
+                    .map(|node| node.synthetic_click_event(Default::default()));
+                if let Some(click) = click {
+                    self.dispatch_input_event(target, click, timestamp);
+                }
             }
             UiEventData::DragOver(data) => {
                 self.dispatch_input_event(target, DomEventData::DragOver(data), timestamp)

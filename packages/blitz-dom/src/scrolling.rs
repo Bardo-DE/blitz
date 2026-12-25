@@ -457,6 +457,7 @@ impl BaseDocument {
         }
 
         let has_changed = remainder != delta;
+        self.has_changes |= has_changed;
 
         // Text inputs scroll their own content, so they need no scroll container check.
         let contains = self.nodes[node_id].contains_overscroll();
@@ -556,6 +557,7 @@ impl BaseDocument {
     }
 
     fn queue_scroll_event(&mut self, target: ScrollTarget, timestamp: Timestamp) {
+        self.has_changes = true;
         match target {
             ScrollTarget::Viewport => {
                 if let Some(root_id) = self.try_root_element().map(|root| root.id)
@@ -946,7 +948,7 @@ impl BaseDocument {
 
     /// Scroll the ancestors of `node_id` and the viewport so that `rect` (client coordinates,
     /// within that node) is seen. Returns where the rect ends up.
-    fn reveal_rect(&mut self, node_id: NodeId, mut rect: BoundingRect) -> BoundingRect {
+    pub(crate) fn reveal_rect(&mut self, node_id: NodeId, mut rect: BoundingRect) -> BoundingRect {
         let Some(root_id) = self.try_root_element().map(|root| root.id) else {
             return rect;
         };

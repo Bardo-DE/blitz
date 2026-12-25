@@ -559,6 +559,15 @@ impl<Rend: WindowRenderer> View<Rend> {
         self.accessibility.update_tree(&inner);
     }
 
+    /// Carry out what an assistive technology asks of the document.
+    #[cfg(feature = "accessibility")]
+    pub fn handle_accessibility_action(&mut self, request: &accesskit::ActionRequest) {
+        if blitz_dom::perform_accessibility_action(&mut *self.doc, request) {
+            self.poll();
+            self.request_redraw();
+        }
+    }
+
     #[cfg(target_arch = "wasm32")]
     const RESIZE_DEBOUNCE_MS: u32 = 100;
 

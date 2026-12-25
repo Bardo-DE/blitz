@@ -87,7 +87,7 @@ fn includes_aria_labelledby_as_labelled_by_for_two_nodes() -> TestResult<()> {
         tree_update
             .nodes
             .iter()
-            .find(|(_, node)| node.role() == Role::Label)
+            .find(|(_, node)| node.html_tag() == Some("label"))
             .expect("Expected to find label another-element in the tree")
             .0,
     );

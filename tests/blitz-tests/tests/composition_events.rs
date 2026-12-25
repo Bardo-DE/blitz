@@ -275,7 +275,7 @@ fn enabled_and_delete_surrounding_do_not_end_composition() {
 }
 
 #[test]
-fn blur_clears_preedit_before_change_and_focus_events() {
+fn blur_keeps_preedit_and_reports_it_before_change_and_focus_events() {
     for switch_focus in [false, true] {
         for committed in ["", "x"] {
             let mut harness = input_harness();
@@ -295,15 +295,13 @@ fn blur_clears_preedit_before_change_and_focus_events() {
                     doc.clear_focus();
                 }
                 doc.with_text_input(target, |driver| {
-                    assert_eq!(driver.editor().raw_text(), committed);
+                    assert!(!driver.editor().is_composing());
+                    assert_eq!(driver.editor().raw_text(), format!("{committed}한"));
                 });
                 EventDriver::new(&mut *doc, FocusEventLog(&mut events)).flush_pending_events();
             }
-            if committed.is_empty() {
-                assert_eq!(events, ["end:", "blur", "focusout"]);
-            } else {
-                assert_eq!(events, ["end:", "change:x", "blur", "focusout"]);
-            }
+            let change = format!("change:{committed}한");
+            assert_eq!(events, ["end:한", change.as_str(), "blur", "focusout"]);
         }
     }
 }
