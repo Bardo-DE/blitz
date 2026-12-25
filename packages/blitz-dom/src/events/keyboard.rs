@@ -89,6 +89,20 @@ pub(crate) fn handle_key_or_input_event(
             return false;
         };
 
+        // Enter on a focused link follows it, as a click on it does
+        if let KeyboardOrTextInputEvent::KeyPress(key) = &event
+            && key.key == Key::Named(NamedKey::Enter)
+            && matches!(
+                element_data.name.local,
+                local_name!("a") | local_name!("area")
+            )
+            && element_data.has_attr(local_name!("href"))
+        {
+            let click = node.synthetic_click_event_data(key.modifiers);
+            doc.queue_ua_event(node_id, DomEventData::Click(click), timestamp);
+            return false;
+        }
+
         if let Some(input_data) = element_data.text_input_data_mut() {
             let previous_selection = input_data.selection_endpoints();
             let generated_event = match event {

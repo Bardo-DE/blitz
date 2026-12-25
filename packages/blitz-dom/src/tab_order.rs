@@ -9,6 +9,8 @@ use std::cmp::Ordering;
 use blitz_traits::node_id::NodeId;
 use blitz_traits::time::Timestamp;
 use markup5ever::local_name;
+use style::computed_values::visibility::T as Visibility;
+use stylo_taffy::CopyStyleGetters as _;
 
 use crate::{BaseDocument, Node};
 
@@ -22,8 +24,25 @@ pub(crate) enum FocusDirection {
 impl BaseDocument {
     /// Whether Tab stops at `node`. A sub-document host is a stop only when the
     /// sub-document has a stop of its own (Tab enters it there), or when the host has an
-    /// explicit non-negative `tabindex`; an empty sub-document is skipped.
+    /// explicit non-negative `tabindex`; an empty sub-document is skipped. What is not drawn
+    /// is no stop.
     fn is_tab_stop(&self, node: &Node) -> bool {
+        self.may_be_tab_stop(node) && self.is_drawn(node)
+    }
+
+    /// Whether neither `visibility` nor a `display: none` on the node or around it hides it.
+    fn is_drawn(&self, node: &Node) -> bool {
+        node.primary_styles()
+            .is_none_or(|style| style.clone_visibility() == Visibility::Visible)
+            && std::iter::successors(Some(node), |node| Some(&self.nodes[node.parent?])).all(
+                |node| {
+                    node.primary_styles()
+                        .is_none_or(|style| !style.get_box().get_display().is_none())
+                },
+            )
+    }
+
+    fn may_be_tab_stop(&self, node: &Node) -> bool {
         let Some(sub_doc) = node.subdoc() else {
             return node.is_focussable();
         };
@@ -126,8 +145,8 @@ impl BaseDocument {
     }
 
     /// Move the focus to the next Tab stop in `direction`, wrapping at the ends of this
-    /// document. Returns the node now focussed in this document (the host when the focus
-    /// moved on inside its sub-document).
+    /// document, and scroll it into view. Returns the node now focussed in this document (the host
+    /// when the focus moved on inside its sub-document).
     pub(crate) fn focus_by_tab(
         &mut self,
         direction: FocusDirection,
@@ -135,11 +154,13 @@ impl BaseDocument {
     ) -> Option<NodeId> {
         if self.focus_step_inside(direction) {
             // The focus moved on inside the sub-document; the host's stays as it was
+            self.reveal_focused_node();
             self.shell_provider.request_redraw();
             return self.focus_node_id;
         }
         let id = self.tab_stop_from(self.get_focussed_node_id()?, direction)?;
         self.focus_tab_stop(id, direction, timestamp);
+        self.reveal_focused_node();
         Some(id)
     }
 }

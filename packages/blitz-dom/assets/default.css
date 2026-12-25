@@ -863,6 +863,11 @@ canvas {
     user-select: none;
 }
 
+a[href]:focus-visible,
+area[href]:focus-visible {
+    outline: 2px solid #4D90FE;
+}
+
 iframe:focus-visible,
 body:focus-visible,
 html:focus-visible {

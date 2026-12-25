@@ -569,7 +569,7 @@ pub(crate) fn handle_pointerdown(
             }
 
             if moves_focus {
-                doc.focus_nearest_focussable_ancestor_at(target, timestamp);
+                doc.focus_by_pointer(target, timestamp);
             }
         }
         ClickTarget::TextInput {
@@ -666,7 +666,7 @@ pub(crate) fn handle_pointerup(
         match event.button {
             MouseEventButton::Main => {
                 if event.is_finger() && !forwards_pointer_events(&doc.nodes[target]) {
-                    doc.focus_nearest_focussable_ancestor_at(target, timestamp);
+                    doc.focus_by_pointer(target, timestamp);
                 }
                 doc.queue_ua_event(target, DomEventData::Click(event.clone()), timestamp);
             }

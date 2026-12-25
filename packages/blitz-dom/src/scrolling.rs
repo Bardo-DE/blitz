@@ -11,7 +11,7 @@ use stylo_taffy::CopyStyleGetters;
 
 use crate::events::{DragMode, WheelGesture};
 use crate::util::Point;
-use crate::{BaseDocument, Node};
+use crate::{BaseDocument, BoundingRect, Node};
 
 fn node_scroll_range(node: &Node, include_hidden: bool) -> (Point<f64>, Point<f64>) {
     let scrollable = |overflow| match overflow {
@@ -919,6 +919,106 @@ impl BaseDocument {
             vertical,
         );
         self.scroll_to(root_id, x, y, behavior);
+    }
+
+    /// Scroll the focussed node, which may be inside a sub-document, just far enough to be
+    /// seen: in its own document first, then in the scroll containers and viewport of each
+    /// host document. Returns where it ends up in this document's client coordinates.
+    pub(crate) fn reveal_focused_node(&mut self) -> Option<BoundingRect> {
+        let focused = self.focus_node_id?;
+        let framed = self
+            .subdoc_mut(focused)
+            .and_then(|sub_doc| sub_doc.inner_mut().reveal_focused_node());
+        let rect = match framed {
+            Some(rect) => {
+                let host = self.get_client_bounding_rect(focused)?;
+                let layout = self.nodes[focused].unrounded_layout();
+                BoundingRect {
+                    x: host.x + (layout.border.left + layout.padding.left) as f64 + rect.x,
+                    y: host.y + (layout.border.top + layout.padding.top) as f64 + rect.y,
+                    ..rect
+                }
+            }
+            None => self.get_client_bounding_rect(focused)?,
+        };
+        Some(self.reveal_rect(focused, rect))
+    }
+
+    /// Scroll the ancestors of `node_id` and the viewport so that `rect` (client coordinates,
+    /// within that node) is seen. Returns where the rect ends up.
+    fn reveal_rect(&mut self, node_id: NodeId, mut rect: BoundingRect) -> BoundingRect {
+        let Some(root_id) = self.try_root_element().map(|root| root.id) else {
+            return rect;
+        };
+        let node = &self.nodes[node_id];
+        let viewport_anchored = node.is_viewport_anchored();
+        // A non-atomic inline has no box of its own: its inline root is the first to scroll it
+        let mut next = if node.inline_fragment_boxes().is_some() {
+            node.inline_root_ancestor().map(|root| root.id)
+        } else {
+            node.containing_block()
+        };
+
+        while let Some(id) = next {
+            let node = &self.nodes[id];
+            next = node.containing_block();
+            // The root element's scrolling is the viewport's
+            if id == root_id || !node.is_scroll_container() {
+                continue;
+            }
+            let border = node.unrounded_layout().border;
+            let current = *node.scroll_offset();
+            let Some(port) = self.get_client_bounding_rect(id) else {
+                continue;
+            };
+            let x = Self::aligned_scroll_offset(
+                current.x,
+                port.width - (border.left + border.right) as f64,
+                rect.x - port.x - border.left as f64 + current.x,
+                rect.width,
+                ScrollLogicalPosition::Nearest,
+            );
+            let y = Self::aligned_scroll_offset(
+                current.y,
+                port.height - (border.top + border.bottom) as f64,
+                rect.y - port.y - border.top as f64 + current.y,
+                rect.height,
+                ScrollLogicalPosition::Nearest,
+            );
+            if x != current.x || y != current.y {
+                self.scroll_to(id, x, y, ScrollBehavior::Instant);
+                let now = *self.nodes[id].scroll_offset();
+                rect.x -= now.x - current.x;
+                rect.y -= now.y - current.y;
+            }
+        }
+
+        if !viewport_anchored {
+            let scale = self.viewport.scale() as f64;
+            let current = self.viewport_scroll();
+            let x = Self::aligned_scroll_offset(
+                current.x,
+                self.viewport.window_size.0 as f64 / scale,
+                rect.x + current.x,
+                rect.width,
+                ScrollLogicalPosition::Nearest,
+            );
+            let y = Self::aligned_scroll_offset(
+                current.y,
+                self.viewport.window_size.1 as f64 / scale,
+                rect.y + current.y,
+                rect.height,
+                ScrollLogicalPosition::Nearest,
+            );
+            if x != current.x || y != current.y {
+                self.scroll_to(root_id, x, y, ScrollBehavior::Instant);
+                let now = self.viewport_scroll();
+                rect.x -= now.x - current.x;
+                rect.y -= now.y - current.y;
+            }
+        }
+
+        rect
     }
 
     /// Resolve a URL fragment (the `#...` part of a URL) to a scroll target.

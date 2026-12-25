@@ -82,6 +82,20 @@ fn a_frame_without_focussable_nodes_is_skipped() {
 }
 
 #[test]
+fn what_is_not_drawn_is_no_stop() {
+    let mut harness = Harness::from_html(
+        r##"<html><body><input id="a">
+            <div style="display:none"><p><a id="b" href="#b">b</a></p></div>
+            <div style="visibility:hidden"><a id="c" href="#c">c</a></div>
+            <input id="d" style="display:none"><a id="e" href="#e">e</a></body></html>"##,
+    );
+    let forward = tab_through(&mut harness, Modifiers::empty(), 3);
+    assert_eq!(forward, ["a", "e", "a"]);
+    let backward = tab_through(&mut harness, Modifiers::SHIFT, 1);
+    assert_eq!(backward, ["e"]);
+}
+
+#[test]
 fn tab_into_a_line_input_selects_its_text_and_a_textarea_keeps_its_caret() {
     let mut harness = Harness::from_html(
         r#"<html><body><input id="a"><input id="b" value="hello"><textarea id="c">text</textarea></body></html>"#,

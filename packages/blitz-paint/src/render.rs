@@ -29,7 +29,7 @@ use blitz_dom::{BaseDocument, ElementData, Node, NodeId, local_name};
 use blitz_traits::devtools::DevtoolSettings;
 use blitz_traits::events::Point as BlitzPoint;
 
-use style::values::computed::{BorderCornerRadius, BorderStyle, ColorOrAuto};
+use style::values::computed::{BorderCornerRadius, BorderStyle, ColorOrAuto, OutlineStyle};
 use style::{
     properties::{
         ComputedValues, generated::longhands::visibility::computed_value::T as StyloVisibility,
@@ -1100,6 +1100,61 @@ impl ElementCx<'_, '_> {
                 &mut draw_text_context,
                 text_overflow,
             );
+
+            self.draw_inline_outlines(scene, transform);
+        }
+    }
+
+    /// Paint the outlines of the inline elements that this inline root lays out, around their
+    /// part of each line they are on. `transform` places the root's inline content.
+    fn draw_inline_outlines(&self, scene: &mut impl PaintScene, transform: Affine) {
+        let dom = self.context.dom;
+        let Some(text_layout) = self.element.inline_layout_data.as_ref() else {
+            return;
+        };
+        let mut stack = self.node.children.clone();
+        while let Some(node_id) = stack.pop() {
+            let Some(node) = dom.get_node(node_id) else {
+                continue;
+            };
+            // Atomic boxes paint their own outline, and lay out their own descendants
+            if !node.is_non_atomic_inline() {
+                continue;
+            }
+            stack.extend_from_slice(&node.children);
+
+            let outlined = node.primary_styles().is_some_and(|styles| {
+                styles.clone_visibility() == StyloVisibility::Visible
+                    && matches!(
+                        styles.get_outline().outline_style,
+                        OutlineStyle::BorderStyle(style) if !style.none_or_hidden()
+                    )
+            });
+            if !outlined {
+                continue;
+            }
+            let (Some(root), Some(fragments)) = (
+                dom.get_client_bounding_rect(self.node.id),
+                dom.inline_fragment_rects(node_id),
+            ) else {
+                continue;
+            };
+            let inset = self.node.unrounded_layout().padding + self.node.unrounded_layout().border;
+            let content_x = root.x + inset.left as f64;
+            let content_y = root.y + (inset.top + text_layout.block_offset) as f64;
+
+            for rect in fragments {
+                let mut layout = Layout::new();
+                layout.size.width = rect.width as f32;
+                layout.size.height = rect.height as f32;
+                let origin = transform
+                    * Affine::translate((
+                        (rect.x - content_x) * self.scale,
+                        (rect.y - content_y) * self.scale,
+                    ));
+                let cx = self.context.element_cx(node, layout, origin, None);
+                cx.draw_outline(scene);
+            }
         }
     }
 

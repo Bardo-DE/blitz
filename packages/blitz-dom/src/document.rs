@@ -2409,6 +2409,27 @@ impl BaseDocument {
         true
     }
 
+    /// [`focus_nearest_focussable_ancestor`](Self::focus_nearest_focussable_ancestor) for a
+    /// pointer press: focus it moves matches `:focus-visible` only in a text input.
+    pub(crate) fn focus_by_pointer(&mut self, target: NodeId, timestamp: Timestamp) {
+        let previous = self.focus_node_id;
+        self.focus_nearest_focussable_ancestor_at(target, timestamp);
+        let Some(id) = self.focus_node_id.filter(|&id| previous != Some(id)) else {
+            return;
+        };
+        let is_text_input = self.nodes[id]
+            .element_data()
+            .is_some_and(|el| el.text_input_data().is_some());
+        if !is_text_input {
+            self.snapshot_node_and(id, ElementState::FOCUSRING, |node| {
+                if let Some(data) = node.element_data_mut() {
+                    data.element_state.remove(ElementState::FOCUSRING);
+                }
+                node.mark_ancestors_dirty();
+            });
+        }
+    }
+
     /// Focus the nearest inclusive ancestor of `target` that is focussable (including
     /// `tabindex="-1"` elements), or clear focus if there is none. A disabled element
     /// ends the search without changing focus.

@@ -817,8 +817,14 @@ impl Node {
             .is_some_and(|data| data.element_state.contains(ElementState::FOCUS_WITHIN))
     }
 
+    /// Set the focus state of this node. A sub-document host takes none of it: as in HTML,
+    /// `:focus` and `:focus-visible` do not match the container of a navigable document,
+    /// whose own focused node shows the focus.
     pub fn focus(&mut self, shell_provider: Arc<dyn ShellProvider>) {
-        if let Some(data) = self.element_data_mut() {
+        if let Some(data) = self
+            .element_data_mut()
+            .filter(|data| data.sub_doc_data().is_none())
+        {
             data.element_state
                 .insert(ElementState::FOCUS | ElementState::FOCUSRING);
         }
