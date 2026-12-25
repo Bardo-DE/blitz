@@ -49,6 +49,7 @@ mod fragment_navigation;
 mod frame_keyboard;
 mod harness_smoke;
 mod hidden_checkbox_input;
+mod hidden_subtrees;
 mod hit_inline_embedded_box;
 mod hit_test_dropped_nodes;
 mod hoisted_child_removal;

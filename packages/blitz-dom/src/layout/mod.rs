@@ -169,27 +169,51 @@ impl DerefMut for LayoutPassState<'_> {
 }
 
 impl BaseDocument {
-    /// Recursively clear hoisted child lists for this node and its subtree,
-    /// including anonymous blocks and pseudo-elements.
-    pub(crate) fn clear_subtree_hoisted_children(&self, node_id: DomNodeId) {
+    /// Free the boxes of `node_id` and its descendants, anonymous blocks and pseudo-elements
+    /// included. What is not rendered holds none, as it is not constructed again while it
+    /// stays so, and would otherwise go on naming nodes which have since gone.
+    pub(crate) fn discard_subtree_boxes(&mut self, node_id: DomNodeId) {
         let Some(node) = self.nodes.get(node_id) else {
             return;
         };
         self.clear_hoisted_children(node);
-        for &child in &node.anonymous_blocks {
-            self.clear_subtree_hoisted_children(child);
-        }
         // Anonymous blocks borrow their children from the DOM tree.
-        if !node.is_anonymous() {
-            for child in node
-                .children
+        let children: Vec<DomNodeId> = if node.is_anonymous() {
+            Vec::new()
+        } else {
+            node.children
                 .iter()
                 .copied()
                 .chain(node.before())
                 .chain(node.after())
-            {
-                self.clear_subtree_hoisted_children(child);
-            }
+                .collect()
+        };
+        for anon_id in std::mem::take(&mut self.nodes[node_id].anonymous_blocks) {
+            self.discard_subtree_boxes(anon_id);
+            self.deallocate_anonymous_block(anon_id);
+        }
+        for child_id in children {
+            self.discard_subtree_boxes(child_id);
+            self.reset_layout_parent(child_id);
+        }
+
+        let node = &mut self.nodes[node_id];
+        *node.layout_children.get_mut() = None;
+        *node.paint_children.get_mut() = None;
+        node.stacking_context = None;
+        node.sc_contribution_cache.get_mut().clear();
+        node.flags.reset_construction_flags();
+        if let Some(element) = node.element_data_mut() {
+            element.take_inline_layout();
+        }
+    }
+
+    /// Point `node_id` back at no container, or, for a pseudo-element, at the element it
+    /// belongs to.
+    pub(crate) fn reset_layout_parent(&self, node_id: DomNodeId) {
+        if let Some(node) = self.nodes.get(node_id) {
+            let owner = node.parent.filter(|_| node.is_anonymous());
+            node.layout_parent.set(owner);
         }
     }
 

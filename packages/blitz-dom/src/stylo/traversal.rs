@@ -97,52 +97,56 @@ impl crate::document::BaseDocument {
 
     /// Run the Stylo traversal over every element with a pending restyle.
     fn traverse_styles(&mut self, now: f64) {
-        let guard = &self.guard;
-        let guards = StylesheetGuards {
-            author: &guard.read(),
-            ua_or_user: &guard.read(),
-        };
+        let (nodes_needing_style_image_flush, newly_hidden_nodes) = {
+            let guard = &self.guard;
+            let guards = StylesheetGuards {
+                author: &guard.read(),
+                ua_or_user: &guard.read(),
+            };
 
-        // Build the style context used by the style traversal
-        let context = SharedStyleContext {
-            traversal_flags: TraversalFlags::empty(),
-            stylist: &self.stylist,
-            options: GLOBAL_STYLE_DATA.options.clone(),
-            guards,
-            visited_styles_enabled: false,
-            animations: self.animations.clone(),
-            current_time_for_animations: now,
-            snapshot_map: &self.snapshots,
-            registered_speculative_painters: &RegisteredPaintersImpl,
-        };
+            // Build the style context used by the style traversal
+            let context = SharedStyleContext {
+                traversal_flags: TraversalFlags::empty(),
+                stylist: &self.stylist,
+                options: GLOBAL_STYLE_DATA.options.clone(),
+                guards,
+                visited_styles_enabled: false,
+                animations: self.animations.clone(),
+                current_time_for_animations: now,
+                snapshot_map: &self.snapshots,
+                registered_speculative_painters: &RegisteredPaintersImpl,
+            };
 
-        // components/layout_2020/lib.rs:983
-        let root = BlitzNode(self.root_element());
-        // dbg!(root);
-        let token = RecalcStyle::pre_traverse(root, &context);
+            // components/layout_2020/lib.rs:983
+            let root = BlitzNode(self.root_element());
+            // dbg!(root);
+            let token = RecalcStyle::pre_traverse(root, &context);
 
-        let mut nodes_needing_style_image_flush = Vec::new();
-        if token.should_traverse() {
-            // Style the elements, resolving their data
-            let mut traverser = RecalcStyle::new(context);
-            // `Sequential` bypasses Stylo's global pool. See `StyleThreading`.
-            let parallel = matches!(self.style_threading, StyleThreading::Parallel);
-            let _traversal_lock = parallel.then(|| {
-                PARALLEL_TRAVERSAL_LOCK
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-            });
-            let pool_guard = parallel.then(|| STYLE_THREAD_POOL.pool());
-            let rayon_pool = pool_guard.as_ref().and_then(|g| g.as_ref());
-            style::driver::traverse_dom(&traverser, token, rayon_pool);
-            nodes_needing_style_image_flush =
-                std::mem::take(traverser.nodes_needing_style_image_flush.get_mut().unwrap());
-            // A subtree that becomes `display: none` skips the out-of-flow pass.
-            // Clear its hoisted lists so rounding won't visit boxes from the
-            // last visible layout that have lost their styles or been removed.
-            for node_id in traverser.newly_hidden_nodes.into_inner().unwrap() {
-                self.clear_subtree_hoisted_children(node_id);
+            let mut nodes_needing_style_image_flush = Vec::new();
+            let mut newly_hidden_nodes = Vec::new();
+            if token.should_traverse() {
+                // Style the elements, resolving their data
+                let mut traverser = RecalcStyle::new(context);
+                // `Sequential` bypasses Stylo's global pool. See `StyleThreading`.
+                let parallel = matches!(self.style_threading, StyleThreading::Parallel);
+                let _traversal_lock = parallel.then(|| {
+                    PARALLEL_TRAVERSAL_LOCK
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                });
+                let pool_guard = parallel.then(|| STYLE_THREAD_POOL.pool());
+                let rayon_pool = pool_guard.as_ref().and_then(|g| g.as_ref());
+                style::driver::traverse_dom(&traverser, token, rayon_pool);
+                nodes_needing_style_image_flush =
+                    std::mem::take(traverser.nodes_needing_style_image_flush.get_mut().unwrap());
+                newly_hidden_nodes = traverser.newly_hidden_nodes.into_inner().unwrap();
             }
+            (nodes_needing_style_image_flush, newly_hidden_nodes)
+        };
+        // A subtree that becomes `display: none` is not constructed or laid out
+        // again, so the boxes of its last visible layout go now.
+        for node_id in newly_hidden_nodes {
+            self.discard_subtree_boxes(node_id);
         }
         self.pending_style_image_nodes
             .extend(nodes_needing_style_image_flush);

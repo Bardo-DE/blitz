@@ -718,6 +718,9 @@ impl DocumentMutator<'_> {
         let parent_is_in_doc = parent.flags.is_in_document();
         let children = mem::take(&mut parent.children);
         self.mutations_occurred |= parent_is_in_doc && !children.is_empty();
+        if !children.is_empty() {
+            parent.insert_damage(ALL_DAMAGE);
+        }
 
         if parent_is_in_doc {
             self.restyle_for_child_list_change(node_id, Range::from(0..0));
@@ -991,6 +994,14 @@ impl DocumentMutator<'_> {
                 self.process_added_subtree(child_id);
             } else if !new_parent_is_in_document && child_was_in_doc {
                 self.process_removed_subtree(child_id);
+            }
+        }
+
+        // What moves into a subtree which is not rendered arrives as the rest of it is,
+        // without boxes or styles: it is styled and constructed afresh once shown.
+        if new_parent_is_in_document && self.is_hidden(parent_id) {
+            for child_id in child_ids.iter().copied() {
+                self.forget_rendering(child_id);
             }
         }
 
@@ -1310,7 +1321,36 @@ impl<'doc> DocumentMutator<'doc> {
         self.flush_eager_ops();
     }
 
+    /// Whether `node_id` or one of its ancestors is `display: none`, as last styled.
+    fn is_hidden(&self, node_id: NodeId) -> bool {
+        let mut current = Some(node_id);
+        while let Some(node) = current.and_then(|id| self.doc.nodes.get(id)) {
+            if node
+                .display_style()
+                .is_some_and(|display| display.is_none())
+            {
+                return true;
+            }
+            current = node.parent;
+        }
+        false
+    }
+
+    /// Drop the boxes and styles of a subtree.
+    fn forget_rendering(&mut self, node_id: NodeId) {
+        self.doc.discard_subtree_boxes(node_id);
+        self.doc.reset_layout_parent(node_id);
+        self.doc.iter_subtree_mut(node_id, |node_id, doc| {
+            if let Some(data) = doc.nodes[node_id].try_stylo_element_data() {
+                // SAFETY: the document is borrowed mutably, so no borrow of the data is out
+                unsafe { data.clear() };
+            }
+        });
+    }
+
     fn process_removed_subtree(&mut self, node_id: NodeId) {
+        // What has left the document holds no boxes: it is constructed afresh if it returns
+        self.doc.discard_subtree_boxes(node_id);
         self.doc.iter_subtree_mut(node_id, |node_id, doc| {
             doc.reset_node_scroll_state(node_id);
             doc.nodes[node_id]

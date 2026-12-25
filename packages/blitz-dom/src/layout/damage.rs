@@ -158,14 +158,15 @@ impl BaseDocument {
         // `layout_parent`. Stop at the first non-anonymous node: elements are
         // DOM ancestors and clear themselves when RELAYOUT reaches them.
         //
-        // The chain is always usable: anonymous blocks are only freed by the
+        // The chain is always usable: anonymous blocks are freed by the
         // reconstruct branch of `resolve_layout_children` (which immediately
         // re-collects and resets `layout_parent` for every child it visits,
         // recursing through the fresh anonymous blocks which are born with
-        // `ALL_DAMAGE`) and by node removal (the subtree leaves the document).
-        // So when this pass runs, a node's `layout_parent` chain is either
-        // current or owned by a container which reconstructs this frame. A
-        // stale key for a freed block yields `None` (slab keys are versioned).
+        // `ALL_DAMAGE`) and by `discard_subtree_boxes` (which resets the
+        // `layout_parent` of the whole subtree). So when this pass runs, a
+        // node's `layout_parent` chain is either current or owned by a
+        // container which reconstructs this frame. A stale key for a freed
+        // block yields `None` (slab keys are versioned).
         if invalidate_anonymous_ancestors {
             let mut current = self.nodes[node_id].layout_parent.get();
             while let Some(ancestor) = current.and_then(|id| self.nodes.get_mut(id)) {
