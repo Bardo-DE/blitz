@@ -1109,9 +1109,10 @@ impl ElementCx<'_, '_> {
     /// part of each line they are on. `transform` places the root's inline content.
     fn draw_inline_outlines(&self, scene: &mut impl PaintScene, transform: Affine) {
         let dom = self.context.dom;
-        let Some(text_layout) = self.element.inline_layout_data.as_ref() else {
+        let Some(fragments) = self.node.inline_fragments() else {
             return;
         };
+        let scale = self.scale;
         let mut stack = self.node.children.clone();
         while let Some(node_id) = stack.pop() {
             let Some(node) = dom.get_node(node_id) else {
@@ -1133,25 +1134,12 @@ impl ElementCx<'_, '_> {
             if !outlined {
                 continue;
             }
-            let (Some(root), Some(fragments)) = (
-                dom.get_client_bounding_rect(self.node.id),
-                dom.inline_fragment_rects(node_id),
-            ) else {
-                continue;
-            };
-            let inset = self.node.unrounded_layout().padding + self.node.unrounded_layout().border;
-            let content_x = root.x + inset.left as f64;
-            let content_y = root.y + (inset.top + text_layout.block_offset) as f64;
-
-            for rect in fragments {
+            // Fragment rects are in device pixels, and boxes are described in CSS pixels.
+            for rect in fragments.rects(node_id) {
                 let mut layout = Layout::new();
-                layout.size.width = rect.width as f32;
-                layout.size.height = rect.height as f32;
-                let origin = transform
-                    * Affine::translate((
-                        (rect.x - content_x) * self.scale,
-                        (rect.y - content_y) * self.scale,
-                    ));
+                layout.size.width = ((rect.right - rect.left) as f64 / scale) as f32;
+                layout.size.height = ((rect.bottom - rect.top) as f64 / scale) as f32;
+                let origin = transform * Affine::translate((rect.left as f64, rect.top as f64));
                 let cx = self.context.element_cx(node, layout, origin, None);
                 cx.draw_outline(scene);
             }

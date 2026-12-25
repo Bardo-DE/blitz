@@ -27,7 +27,7 @@ use crate::layout::resolve_calc_value;
 use crate::node::InlineLayoutBoxKind;
 use crate::text::parley::{InlineBoxRole, stylo_to_parley};
 
-use super::{edge_is_left, place_tab_stops};
+use super::{bounded, edge_is_left, place_tab_stops};
 
 /// Subtract a child's margins from the definite axes of the available space it is laid out in.
 /// Taffy's convention is that the parent subtracts a child's margins from the available space
@@ -385,11 +385,13 @@ impl LayoutPassState<'_> {
         let padding = style
             .padding()
             .resolve_or_zero(parent_width, resolve_calc_value);
-        if is_left {
-            margin.left + border.left + padding.left
+        let (margin, border, padding) = if is_left {
+            (margin.left, border.left, padding.left)
         } else {
-            margin.right + border.right + padding.right
-        }
+            (margin.right, border.right, padding.right)
+        };
+        // Each is bounded before the sum: opposite infinities would make NaN.
+        bounded(bounded(margin) + bounded(border) + bounded(padding))
     }
 
     fn compute_inline_layout_inner(
@@ -413,6 +415,8 @@ impl LayoutPassState<'_> {
             .unwrap()
             .take_inline_layout()
             .unwrap();
+        // The lines are about to be laid out again.
+        inline_layout.fragments.invalidate();
         let scale = inline_layout.layout.scale();
 
         let style = self.nodes[node_id].layout_style();
@@ -598,7 +602,7 @@ impl LayoutPassState<'_> {
                     InlineBoxRole::Edge { node_id, start } => {
                         let width =
                             self.inline_edge_width(node_id, start, child_inputs.parent_size.width);
-                        ibox.width = width * scale;
+                        ibox.width = bounded(width * scale);
                         return;
                     }
                     // Set once the other boxes have their widths.
@@ -641,7 +645,7 @@ impl LayoutPassState<'_> {
                 drop(style);
 
                 let output = self.compute_child_layout(taffy::NodeId::from(ibox.id), box_inputs);
-                ibox.width = (margin.left + margin.right + output.size.width) * scale;
+                ibox.width = bounded((margin.left + margin.right + output.size.width) * scale);
                 ibox.baseline = if exports_baseline {
                     let baseline = if uses_last_baseline {
                         output.baselines.last.or(output.baselines.first)

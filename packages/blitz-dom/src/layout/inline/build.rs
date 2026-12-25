@@ -14,7 +14,7 @@ use stylo_taffy::CopyStyleGetters;
 
 use crate::{
     NodeData,
-    layout::inline::inline_edges,
+    layout::inline::{bounded, inline_edges},
     layout::list::BULLET_FONT_FAMILY,
     layout::replaced::is_inline_box_element,
     node::{
@@ -102,6 +102,7 @@ pub(crate) fn build_inline_layout_into(
     builder.push_word_boundary();
     let boxes = &mut text_layout.boxes;
     boxes.clear();
+    text_layout.fragments.invalidate();
 
     builder.set_tab_box_ids(TAB_ID);
     build_inline_children(&mut builder, boxes, nodes, root_node);
@@ -135,7 +136,7 @@ pub(crate) fn build_inline_layout_into(
         text_layout.tabs.push(InlineTab {
             node_id: NodeId::from_u64(node),
             text_index,
-            interval,
+            interval: bounded(interval).max(0.0),
         });
     }
     return;

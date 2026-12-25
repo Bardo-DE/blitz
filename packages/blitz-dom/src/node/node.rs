@@ -9,7 +9,6 @@ use blitz_traits::events::{
 use blitz_traits::node_id::NodeId;
 
 use crate::layout::inline::inline_edges;
-use crate::text::parley::InlineBoxRole;
 use blitz_traits::shell::ShellProvider;
 use keyboard_types::Modifiers;
 use kurbo::{Affine, Rect as KurboRect};
@@ -1747,7 +1746,7 @@ impl Node {
                     // The innermost element whose box, padding included, is at the point.
                     let boxed = self
                         .inline_box_fragments()
-                        .into_iter()
+                        .iter()
                         .rev()
                         .find(|fragment| {
                             let rect = fragment.rect;
@@ -1945,124 +1944,26 @@ impl Node {
     ///
     /// Returns `None` for nodes that have their own layout box.
     pub fn inline_fragment_boxes(&self) -> Option<impl Iterator<Item = taffy::Rect<f32>> + '_> {
-        use parley::PositionedLayoutItem;
-
         if !self.is_non_atomic_inline() {
             return None;
         }
 
         let inline_root = self.inline_root_ancestor()?;
         let inline_layout = inline_root.element_data()?.inline_layout_data.as_ref()?;
-        let layout = &inline_layout.layout;
-        let scale = layout.scale();
-
-        // Walk up the DOM parent chain from `id` to check whether it is (or is
-        // inside) the target node, stopping at the inline root.
-        let inline_root_id = inline_root.id;
-        let is_in_target = move |mut id: NodeId| -> bool {
-            loop {
-                if id == self.id {
-                    return true;
-                }
-                if id == inline_root_id {
-                    return false;
-                }
-                match self.with(id).parent {
-                    Some(parent) => id = parent,
-                    None => return false,
-                }
-            }
-        };
+        let scale = inline_layout.layout.scale();
+        let rects = inline_root.inline_fragments()?.rects(self.id);
 
         let root_layout = inline_root.unrounded_layout();
         let content_box_inset = root_layout.padding + root_layout.border;
         let origin_x = content_box_inset.left;
         let origin_y = content_box_inset.top + inline_layout.block_offset;
 
-        fn union(acc: &mut Option<taffy::Rect<f32>>, left: f32, top: f32, right: f32, bottom: f32) {
-            *acc = Some(match *acc {
-                Some(rect) => taffy::Rect {
-                    left: rect.left.min(left),
-                    top: rect.top.min(top),
-                    right: rect.right.max(right),
-                    bottom: rect.bottom.max(bottom),
-                },
-                None => taffy::Rect {
-                    left,
-                    top,
-                    right,
-                    bottom,
-                },
-            });
-        }
-
-        let to_css = move |rect: taffy::Rect<f32>| taffy::Rect {
+        Some(rects.iter().map(move |rect| taffy::Rect {
             left: origin_x + rect.left / scale,
             top: origin_y + rect.top / scale,
             right: origin_x + rect.right / scale,
             bottom: origin_y + rect.bottom / scale,
-        };
-
-        // An element with edges has its border boxes, as painted.
-        if self.is_boxed_inline() {
-            let fragments: Vec<_> = inline_root
-                .inline_box_fragments()
-                .into_iter()
-                .filter(|fragment| fragment.node_id == self.id)
-                .map(|fragment| to_css(fragment.rect))
-                .collect();
-            return Some(fragments.into_iter());
-        }
-
-        // One rect per line box: the union of all of the target's fragments on that line
-        let fragments = layout.lines().filter_map(move |line| {
-            let line_metrics = line.metrics();
-            let mut line_rect: Option<taffy::Rect<f32>> = None;
-
-            for item in line.items() {
-                match item {
-                    PositionedLayoutItem::GlyphRun(glyph_run) => {
-                        if !is_in_target(glyph_run.style().brush.id) {
-                            continue;
-                        }
-                        let x0 = glyph_run.offset();
-                        let x1 = x0 + glyph_run.advance();
-                        // Use the line box's block extent rather than the
-                        // run's font ascent/descent: fonts with small
-                        // typographic metrics would otherwise produce rects
-                        // that clip the rendered glyphs. This matches the
-                        // geometry used for text selection highlights.
-                        let y0 = line_metrics.block_min_coord;
-                        let y1 = line_metrics.block_max_coord;
-                        union(&mut line_rect, x0, y0, x1, y1);
-                    }
-                    PositionedLayoutItem::InlineBox(inline_box) => {
-                        // A descendant's edges and tabs span the line box, as its text does.
-                        let (id, block) = match InlineBoxRole::of(inline_box.id) {
-                            InlineBoxRole::Atomic(id) => (Some(id), None),
-                            InlineBoxRole::Edge { node_id, .. } => (
-                                Some(node_id),
-                                Some((line_metrics.block_min_coord, line_metrics.block_max_coord)),
-                            ),
-                            InlineBoxRole::Tab(tab) => (
-                                inline_layout.tabs.get(tab).map(|tab| tab.node_id),
-                                Some((line_metrics.block_min_coord, line_metrics.block_max_coord)),
-                            ),
-                        };
-                        if !id.is_some_and(&is_in_target) {
-                            continue;
-                        }
-                        let x0 = inline_box.x;
-                        let (y0, y1) =
-                            block.unwrap_or((inline_box.y, inline_box.y + inline_box.height));
-                        union(&mut line_rect, x0, y0, x0 + inline_box.width, y1);
-                    }
-                }
-            }
-
-            line_rect.map(to_css)
-        });
-        Some(fragments.collect::<Vec<_>>().into_iter())
+        }))
     }
 
     /// CSSOM View's `offsetLeft`/`offsetTop`: the offset of this node's border box from the

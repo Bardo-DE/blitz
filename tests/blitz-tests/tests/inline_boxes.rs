@@ -199,3 +199,79 @@ fn a_tab_is_copied_as_a_tab() {
     let mut page = harness("<pre id=p>abc\tx</pre>");
     assert_eq!(selected(&mut page, "#p").as_deref(), Some("abc\tx"));
 }
+
+/// Paints the whole of `page`.
+fn render(page: &mut Harness) -> Vec<u8> {
+    render_to_buffer::<VelloCpuImageRenderer, _>(
+        |scene| paint_scene(scene, &mut page.base_mut(), 1.0, 800, 600, 0, 0),
+        800,
+        600,
+    )
+}
+
+#[test]
+fn fragments_are_found_once_in_work_linear_in_the_line_items() {
+    const SPANS: usize = 500;
+    let side_by_side = "<span style='outline:1px solid; padding:0 1px'>a</span> ".repeat(SPANS);
+    let nested = format!(
+        "{}a{}",
+        "<span style='outline:1px solid; padding:0 1px'>".repeat(SPANS / 5),
+        "</span>".repeat(SPANS / 5)
+    );
+
+    for (body, spans) in [(side_by_side, SPANS), (nested, SPANS / 5)] {
+        let mut page = harness(&format!("<p id=p>{body}</p>"));
+        render(&mut page);
+        let nodes = page.query_all("span");
+        assert_eq!(nodes.len(), spans);
+        for node in nodes {
+            assert!(!page.base().node_client_rects(node).is_empty());
+        }
+        for x in 0..20 {
+            page.hit(x as f32 * 10.0, 25.0);
+        }
+        render(&mut page);
+
+        let node = page.node("#p");
+        let base = page.base();
+        let element = base.get_node(node).unwrap().element_data().unwrap();
+        let work = element.inline_layout_data.as_ref().unwrap().fragment_work();
+        assert_eq!(work.builds, 1);
+        // Each span has two edge boxes, its text and a space, and is visited once a line.
+        assert!(work.steps <= 8 * spans, "{} for {spans}", work.steps);
+    }
+}
+
+#[test]
+fn a_changed_layout_moves_the_fragments() {
+    let mut page = harness("<p><span id=a style='padding:0 5px'>ab</span></p>");
+    let before = rect(&page, "#a");
+    let span = page.node("#a");
+    page.base_mut()
+        .mutate()
+        .set_style_property(span, "padding", "0 15px");
+    page.pump();
+    assert_close(rect(&page, "#a").width - before.width, 20.0);
+}
+
+#[test]
+fn hostile_lengths_give_finite_boxes() {
+    let mut page = harness(
+        "<pre id=tabs style='tab-size:1e39'>\t\t<b id=b>x</b>\t</pre>\
+         <pre style='tab-size:1e-45px'>\tx\t</pre>\
+         <p><span id=huge style='margin:0 1e39px; padding:1e39px; border:1e39px solid'>a</span>\
+         <span id=opposed style='margin:0 -1e39px; padding:0 1e39px; outline:1px solid'>b</span>\
+         <i style='display:inline-block; margin:0 -1e39px; width:10px'></i>\t</p>",
+    );
+    render(&mut page);
+    for selector in ["#tabs", "#b", "#huge", "#opposed"] {
+        for rect in rects(&page, selector) {
+            assert!(
+                [rect.x, rect.y, rect.width, rect.height]
+                    .iter()
+                    .all(|value| value.is_finite()),
+                "{selector}: {rect:?}"
+            );
+        }
+    }
+}

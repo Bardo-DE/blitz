@@ -3,6 +3,7 @@ use parley::ContentWidths;
 use parley_web::{START_EDGE_MARK, is_box_mark};
 
 use super::TextBrush;
+use crate::layout::inline::{FragmentCache, FragmentWork};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InlineLayoutBoxKind {
@@ -81,6 +82,8 @@ pub struct TextLayout {
     pub(crate) boxes: Vec<InlineLayoutBox>,
     /// The preserved tabs, in text order.
     pub(crate) tabs: Vec<InlineTab>,
+    /// Where the inline elements of `layout` are.
+    pub(crate) fragments: FragmentCache,
     /// Block-axis offset (in CSS px) of the line boxes from the top of the container's content
     /// box, as applied by `align-content`.
     pub block_offset: f32,
@@ -127,6 +130,11 @@ pub struct TextOverflowCut {
 impl TextLayout {
     pub fn new() -> Self {
         Default::default()
+    }
+
+    /// How much work finding this layout's inline fragments has taken.
+    pub fn fragment_work(&self) -> FragmentWork {
+        self.fragments.work()
     }
 
     pub fn content_widths(&mut self) -> ContentWidths {
