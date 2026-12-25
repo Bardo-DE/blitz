@@ -26,7 +26,7 @@ impl BaseDocument {
     /// sub-document has a stop of its own (Tab enters it there), or when the host has an
     /// explicit non-negative `tabindex`; an empty sub-document is skipped. What is not drawn
     /// is no stop.
-    fn is_tab_stop(&self, node: &Node) -> bool {
+    pub fn is_tab_stop(&self, node: &Node) -> bool {
         self.may_be_tab_stop(node) && self.is_drawn(node)
     }
 
