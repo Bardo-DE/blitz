@@ -151,6 +151,36 @@ fn drag_selection_within_anonymous_block_wrapped_text() {
     );
 }
 
+/// Pressing twice on a word selects it, and three times the paragraph it is in, as far as the
+/// text's own line breaks; not where the page says its text is not to be selected.
+#[test]
+fn a_double_click_selects_a_word_and_a_triple_click_a_paragraph() {
+    const PAGE: &str = "<body style='margin:0'><p id='text' style='margin:0; white-space:pre-wrap'>\
+        One two three\nfour five</p><p id='button' style='margin:0; user-select:none'>Press</p>";
+    let clicked = |id: &str, times: usize| {
+        let mut harness = Harness::from_html(PAGE);
+        let node = harness.node(id);
+        let mut doc = harness.base_mut();
+        let rect = doc.get_client_bounding_rect(node)?;
+        let at = (rect.x as f32 + 3.0, rect.y as f32 + 8.0);
+        doc.find_text_position(at.0, at.1)?;
+        drop(doc);
+        for _ in 0..times {
+            harness.click_at(at.0, at.1);
+        }
+        Some(harness.base().get_selected_text())
+    };
+    let Some(once) = clicked("#text", 1) else {
+        eprintln!("skipping: no usable font (text measures 0x0)");
+        return;
+    };
+    assert_eq!(once, None);
+    assert_eq!(clicked("#text", 2), Some(Some("One".to_owned())));
+    let paragraph = clicked("#text", 3).flatten().unwrap_or_default();
+    assert_eq!(paragraph.trim_end(), "One two three");
+    assert_eq!(clicked("#button", 2), Some(None));
+}
+
 /// Dragging from the anonymous-block-wrapped "Outer" into the "Inner" div
 /// must produce a selection spanning both inline roots.
 #[test]

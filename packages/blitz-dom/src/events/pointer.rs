@@ -16,6 +16,7 @@ use style::values::computed::{Overflow, TouchAction, UserSelect};
 use style_dom::ElementState;
 use taffy::AbsoluteAxis;
 
+use crate::selection::TextUnit;
 use crate::{
     BaseDocument,
     node::{ScrollbarRef, SpecialElementData},
@@ -63,6 +64,8 @@ pub(crate) enum DragMode {
     None,
     /// Waiting for selectstart's default action.
     PendingSelection { x: f32, y: f32 },
+    /// Waiting for selectstart's default action, on a second or third press in one place.
+    PendingUnit { x: f32, y: f32, unit: TextUnit },
     /// We are currently dragging a selection (probably mouse)
     Selecting,
     /// Selectstart was canceled; this drag cannot select until release.
@@ -276,22 +279,12 @@ pub(crate) fn handle_pointermove(
                 PointerKind::Mouse | PointerKind::Pen
                     if !buttons.contains(MouseEventButtons::Primary) => {}
                 PointerKind::Mouse | PointerKind::Pen => {
-                    let selection_target = doc.mousedown_node_id.filter(|&id| {
-                        let node = &doc.nodes[id];
-                        !forwards_pointer_events(node)
-                            && !node.element_data().is_some_and(|el| {
-                                matches!(el.special_data, SpecialElementData::TextInput(_))
-                            })
-                            && node
-                                .primary_styles()
-                                .is_some_and(|style| style.clone_user_select() == UserSelect::Auto)
-                            && node.parent.is_some_and(|parent| {
-                                doc.nodes[parent].primary_styles().is_some_and(|style| {
-                                    style.clone_user_select() != UserSelect::None
-                                })
-                            })
-                    });
-                    if let Some(target) = selection_target {
+                    let selection_target =
+                        doc.mousedown_node_id.filter(|&id| is_selectable(doc, id));
+                    if doc.click_count > 1 && doc.has_text_selection() {
+                        // The press selected a word or paragraph; the drag goes on from there.
+                        doc.drag_mode = DragMode::Selecting;
+                    } else if let Some(target) = selection_target {
                         doc.drag_mode = DragMode::PendingSelection { x, y };
                         doc.queue_ua_event_front(target, DomEventData::SelectStart, timestamp);
                     }
@@ -430,6 +423,24 @@ pub(crate) fn handle_pointermove(
     changed
 }
 
+/// Whether pressing on the node `id` can select the text there: it takes the press itself, is
+/// no field with a selection of its own, and neither it nor its parent forbids it.
+fn is_selectable(doc: &BaseDocument, id: NodeId) -> bool {
+    let node = &doc.nodes[id];
+    !forwards_pointer_events(node)
+        && !node
+            .element_data()
+            .is_some_and(|el| matches!(el.special_data, SpecialElementData::TextInput(_)))
+        && node
+            .primary_styles()
+            .is_some_and(|style| style.clone_user_select() == UserSelect::Auto)
+        && node.parent.is_some_and(|parent| {
+            doc.nodes[parent]
+                .primary_styles()
+                .is_some_and(|style| style.clone_user_select() != UserSelect::None)
+        })
+}
+
 /// Record that the pointer has pressed, for counting clicks and detecting drags, and stop
 /// a scroll that is under way. Runs for every `pointerdown`, including one whose default
 /// action was prevented.
@@ -561,7 +572,18 @@ pub(crate) fn handle_pointerdown(
         ClickTarget::Disabled => (),
         ClickTarget::SelectableText => {
             // Handle text selection for non-input elements
-            if let Some((inline_root_id, byte_offset)) = doc.find_text_position(x, y) {
+            let many = match doc.click_count {
+                0 | 1 => None,
+                2 => Some(TextUnit::Word),
+                _ => Some(TextUnit::Paragraph),
+            }
+            .filter(|_| {
+                button == MouseEventButton::Main && !event.is_finger() && is_selectable(doc, target)
+            });
+            if let Some(unit) = many {
+                doc.drag_mode = DragMode::PendingUnit { x, y, unit };
+                doc.queue_ua_event(target, DomEventData::SelectStart, timestamp);
+            } else if let Some((inline_root_id, byte_offset)) = doc.find_text_position(x, y) {
                 doc.set_text_selection(inline_root_id, byte_offset, inline_root_id, byte_offset);
                 doc.shell_provider.request_redraw();
             } else {

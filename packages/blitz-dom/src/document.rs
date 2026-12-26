@@ -10,7 +10,7 @@ use crate::net::{
 use crate::node::scrollbar::ScrollbarFade;
 use crate::node::{ImageData, NodeFlags, RasterImageData, SpecialElementData, Status, TextBrush};
 use crate::scrolling::{ScrollAnimationState, ScrollTarget};
-use crate::selection::TextSelection;
+use crate::selection::{TextSelection, TextUnit};
 use crate::stylo::{BlitzNode, UserAgentStylesheet, init_stylo_prefs};
 use crate::stylo::{DeviceChanges, make_device, make_media_data};
 use crate::stylo_to_cursor_icon::stylo_to_cursor_icon;
@@ -1482,6 +1482,7 @@ impl BaseDocument {
             DragMode::Panning(state) => state.target == node_id,
             DragMode::ScrollbarDrag(state) => state.scrollbar.node_id == node_id,
             DragMode::PendingSelection { .. }
+            | DragMode::PendingUnit { .. }
             | DragMode::Selecting
             | DragMode::SelectionCancelled
             | DragMode::None => false,
@@ -3530,6 +3531,20 @@ impl BaseDocument {
         let inline_root = hit_node.inline_root_ancestor()?;
         let byte_offset = inline_root.text_offset_at_point(hit.x, hit.y)?;
         Some((inline_root.id, byte_offset))
+    }
+
+    /// The word or paragraph at a viewport-relative point in CSS pixels: the inline root it is
+    /// in, and its range of that root's text.
+    pub fn find_text_unit(
+        &self,
+        x: f32,
+        y: f32,
+        unit: TextUnit,
+    ) -> Option<(NodeId, std::ops::Range<usize>)> {
+        let hit = self.hit(x, y)?;
+        let inline_root = self.get_node(hit.node_id)?.inline_root_ancestor()?;
+        let range = inline_root.text_unit_at_point(hit.x, hit.y, unit)?;
+        Some((inline_root.id, range))
     }
 
     /// Set the text selection range (creates a new selection from anchor to focus)

@@ -233,6 +233,12 @@ pub(crate) fn handle_dom_event(
             {
                 doc.drag_mode = DragMode::SelectionCancelled;
             }
+            DomEventData::SelectStart
+                if event.is_trusted() && matches!(doc.drag_mode, DragMode::PendingUnit { .. }) =>
+            {
+                doc.drag_mode = DragMode::None;
+                doc.clear_text_selection();
+            }
             // Cancelling `dragover` accepts the drop, with the `dropEffect` the event
             // was left with if that is an operation the source allows
             DomEventData::DragOver(data) => {
@@ -532,6 +538,14 @@ pub(crate) fn handle_dom_event(
             {
                 doc.drag_mode = DragMode::Selecting;
                 doc.extend_text_selection_to_point(x, y);
+            } else if event.is_trusted()
+                && let DragMode::PendingUnit { x, y, unit } = doc.drag_mode
+            {
+                doc.drag_mode = DragMode::None;
+                if let Some((node, range)) = doc.find_text_unit(x, y, unit) {
+                    doc.set_text_selection(node, range.start, node, range.end);
+                    doc.shell_provider.request_redraw();
+                }
             }
         }
         DomEventData::Reset(_) => {

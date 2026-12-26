@@ -2,6 +2,7 @@ use super::SpecialElementData;
 use crate::Document;
 use crate::layout::damage::ALL_DAMAGE;
 use crate::layout::paint_tree::{HoistedPaintChild, StackingContext};
+use crate::selection::TextUnit;
 use bitflags::bitflags;
 use blitz_traits::events::{
     BlitzPointerEvent, BlitzPointerId, BlitzScrollEvent, DomEventData, HitResult, PointerCoords,
@@ -1857,6 +1858,29 @@ impl Node {
         };
 
         Some(offset)
+    }
+
+    /// The range of the word or paragraph at a given point, relative to this inline root's
+    /// content box as for [`Self::text_offset_at_point`]. A paragraph ends at a line break of the
+    /// text's own, not at one made by wrapping.
+    pub fn text_unit_at_point(
+        &self,
+        x: f32,
+        y: f32,
+        unit: TextUnit,
+    ) -> Option<std::ops::Range<usize>> {
+        if !self.flags.is_inline_root() {
+            return None;
+        }
+        let inline_layout = self.element_data()?.inline_layout_data.as_ref()?;
+        let layout = &inline_layout.layout;
+        let scale = layout.scale();
+        let (x, y) = (x * scale, (y - inline_layout.block_offset) * scale);
+        let found = match unit {
+            TextUnit::Word => parley::Selection::word_from_point(layout, x, y),
+            TextUnit::Paragraph => parley::Selection::hard_line_from_point(layout, x, y),
+        };
+        Some(found.text_range()).filter(|range| !range.is_empty())
     }
 
     /// Whether this node is a non-atomic inline element: one that has no layout box of its

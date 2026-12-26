@@ -72,6 +72,14 @@ impl SelectionEndpoint {
     }
 }
 
+/// How much text pressing twice or three times in one place selects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextUnit {
+    Word,
+    /// The text between two line breaks of its own.
+    Paragraph,
+}
+
 /// Text selection state for non-input elements.
 ///
 /// Tracks both the anchor (where selection started) and focus (where it currently ends).
