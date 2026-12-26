@@ -925,10 +925,12 @@ fn create_text_editor(
         .map(|s| stylo_to_parley::base_direction(s.clone_direction(), s.clone_unicode_bidi()))
         .unwrap_or(parley::BaseDirection::Auto);
 
-    let initial_text = if is_multiline {
-        node.text_content()
-    } else {
-        node.attr(local_name!("value")).unwrap_or("").to_string()
+    // A value given before the editor exists is the text of either; a textarea without one has
+    // its content.
+    let initial_text = match node.attr(local_name!("value")) {
+        Some(value) => value.to_string(),
+        None if is_multiline => node.text_content(),
+        None => String::new(),
     };
     let is_focussed = node.is_focussed();
     let element = &mut node.data.downcast_element_mut().unwrap();
